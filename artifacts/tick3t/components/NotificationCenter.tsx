@@ -10,6 +10,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 import { useApp } from '@/context/AppContext';
 import { AppNotification, NotificationType } from '@/types';
+import { TYPE_TO_PREF } from '@/context/notificationUtils';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -60,15 +61,6 @@ function groupNotifications(notifs: AppNotification[]): NotifSection[] {
       return new Date(b.data[0].timestamp).getTime() - new Date(a.data[0].timestamp).getTime();
     });
 }
-
-// pref category → which notification types belong to it
-const TYPE_TO_PREF: Record<NotificationType, keyof ReturnType<typeof useApp>['notifPrefs']> = {
-  event_reminder:        'events',
-  saved_almost_sold_out: 'events',
-  offer_received:        'resale',
-  listing_sold:          'resale',
-  transfer_received:     'transfers',
-};
 
 const TYPE_META: Record<NotificationType, { icon: string; color: string }> = {
   event_reminder:        { icon: 'calendar-outline',          color: '#6366F1' },

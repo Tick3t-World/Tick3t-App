@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
+import { getUnreadNotificationCount } from './notificationUtils';
 
 const TICKETS_KEY = 'tick3t.vault.tickets';
 const USER_KEY = 'tick3t.mock-auth.user';
@@ -17,14 +18,6 @@ const NOTIF_PREFS_KEY = 'tick3t.notifications.prefs';
 const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
 
 const DEFAULT_NOTIF_PREFS: NotifPrefs = { events: true, resale: true, transfers: true, marketing: false };
-
-const TYPE_TO_PREF: Record<NotificationType, keyof NotifPrefs> = {
-  event_reminder:        'events',
-  saved_almost_sold_out: 'events',
-  offer_received:        'resale',
-  listing_sold:          'resale',
-  transfer_received:     'transfers',
-};
 
 // Seed notifications — always shown; read state persisted separately
 const SEED_NOTIFICATIONS: AppNotification[] = [
@@ -746,11 +739,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const unreadCount = notifications.filter(
-    n => !n.read
-      && notifPrefs[TYPE_TO_PREF[n.type]] !== false
-      && !pendingDismissedIds.has(n.id),
-  ).length;
+  const unreadCount = getUnreadNotificationCount(notifications, notifPrefs, pendingDismissedIds);
 
   return (
     <AppContext.Provider value={{
