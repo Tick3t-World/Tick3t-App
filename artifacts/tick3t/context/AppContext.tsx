@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
-import { getUnreadNotificationCount } from './notificationUtils';
+import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
 
 const TICKETS_KEY = 'tick3t.vault.tickets';
 const USER_KEY = 'tick3t.mock-auth.user';
@@ -16,8 +16,6 @@ const PRIMARY_SOCIAL_KEY = 'tick3t.primary.social';
 const NOTIF_READ_KEY = 'tick3t.notifications.readIds';
 const NOTIF_PREFS_KEY = 'tick3t.notifications.prefs';
 const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
-
-const DEFAULT_NOTIF_PREFS: NotifPrefs = { events: true, resale: true, transfers: true, marketing: false };
 
 // Seed notifications — always shown; read state persisted separately
 const SEED_NOTIFICATIONS: AppNotification[] = [
@@ -486,7 +484,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     });
     AsyncStorage.getItem(NOTIF_PREFS_KEY).then(raw => {
-      if (raw) { try { setNotifPrefsState({ ...DEFAULT_NOTIF_PREFS, ...JSON.parse(raw) }); } catch { /* ignore */ } }
+      setNotifPrefsState(restoreNotifPrefs(raw));
     });
   }, []);
 

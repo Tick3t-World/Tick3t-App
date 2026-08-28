@@ -830,6 +830,8 @@ export default function ProfileScreen() {
               <Text style={[styles.settingDesc, { color: C.textMuted }]}>{item.desc}</Text>
             </View>
             <Switch
+              testID={`notification-preference-${item.key}`}
+              accessibilityLabel={item.label}
               value={notifPrefs[item.key]}
               onValueChange={v => setNotifPrefs({ [item.key]: v })}
               trackColor={{ false: C.border, true: C.primary + '88' }}
