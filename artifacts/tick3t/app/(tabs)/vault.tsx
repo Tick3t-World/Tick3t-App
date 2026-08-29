@@ -559,6 +559,47 @@ function WithdrawalModal({
   );
 }
 
+function ResaleListingCard({
+  listing,
+  onCancel,
+}: {
+  listing: import('@/context/AppContext').MarketplaceListing;
+  onCancel: (listingId: string) => void;
+}) {
+  const { colors: C } = useTheme();
+
+  return (
+    <View style={[styles.resaleListingCard, { backgroundColor: C.card, borderColor: C.border }]}>
+      <Image source={{ uri: listing.eventImage }} style={styles.resaleListingImage} />
+      <View style={styles.resaleListingBody}>
+        <View style={styles.resaleListingTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.resaleListingTitle, { color: C.text }]} numberOfLines={2}>{listing.eventTitle}</Text>
+            <Text style={[styles.resaleListingMeta, { color: C.textMuted }]} numberOfLines={1}>
+              {listing.eventCategory} · {listing.tierName}
+            </Text>
+          </View>
+          <Text style={[styles.resaleListingPrice, { color: '#F59E0B' }]}>${listing.resalePrice}</Text>
+        </View>
+        <View style={styles.resaleListingBottom}>
+          <View style={[styles.listedStatus, { backgroundColor: '#F59E0B18' }]}>
+            <View style={styles.listedDot} />
+            <Text style={styles.listedStatusText}>Live listing</Text>
+          </View>
+          <Pressable
+            style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
+            onPress={() => onCancel(listing.id)}
+            testID={`cancel-resale-${listing.id}`}
+          >
+            <Ionicons name="close-circle-outline" size={14} color="#F59E0B" />
+            <Text style={[styles.cancelListingText, { color: '#F59E0B' }]}>Cancel</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 // ── Vault Screen ──────────────────────────────────────────────────────────────
 
 export default function VaultScreen() {
@@ -572,6 +613,7 @@ export default function VaultScreen() {
 
   // All hooks before any early return
   const [filter, setFilter] = useState<Filter>('upcoming');
+  const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
   const [categoryFilter, setCategoryFilter] = useState<VaultCategoryFilter>('concert');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('date-desc');
@@ -626,8 +668,8 @@ export default function VaultScreen() {
   }
 
   const ticketItems = tickets.filter(item => getVaultCategory(item) === 'concert');
-  const totalSpent = ticketItems.reduce((s, t) => s + t.totalPaid, 0);
-  const activeListings = [...listedTicketIds].length;
+  const resaleListings = marketplace.filter(listing => Boolean(listing.ticketId));
+  const activeListings = resaleListings.length;
   const currentSortLabel = SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? 'Newest';
   const currentCategory = CATEGORY_OPTIONS.find(option => option.value === categoryFilter) ?? CATEGORY_OPTIONS[0];
   const categoryCounts = CATEGORY_OPTIONS.reduce<Record<VaultCategoryFilter, number>>((counts, option) => {
@@ -678,6 +720,30 @@ export default function VaultScreen() {
         </View>
       </View>
 
+      {/* Primary Vault navigation */}
+      <View style={[styles.primaryTabs, { backgroundColor: C.card, borderColor: C.border }]}>
+        {([
+          { value: 'vault' as const, label: 'Vault', icon: 'wallet-outline' as const, caption: `${tickets.length} owned` },
+          { value: 'resale' as const, label: 'Resale', icon: 'storefront-outline' as const, caption: `${activeListings} active` },
+        ]).map(tab => {
+          const active = viewMode === tab.value;
+          return (
+            <Pressable
+              key={tab.value}
+              style={[styles.primaryTab, active && { backgroundColor: C.primary + '18' }]}
+              onPress={() => { setViewMode(tab.value); setShowSort(false); }}
+              testID={`vault-view-${tab.value}`}
+            >
+              <Ionicons name={tab.icon} size={17} color={active ? C.primary : C.textMuted} />
+              <View>
+                <Text style={[styles.primaryTabLabel, { color: active ? C.primary : C.textSecondary }]}>{tab.label}</Text>
+                <Text style={[styles.primaryTabCaption, { color: C.textMuted }]}>{tab.caption}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {/* Stats grid */}
       {tickets.length > 0 && (
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -685,7 +751,7 @@ export default function VaultScreen() {
             { icon: 'ticket-outline' as const, label: 'Upcoming', value: String(ticketItems.filter(t => t.status === 'upcoming').length), color: C.primary },
             { icon: 'checkmark-circle-outline' as const, label: 'Attended', value: String(ticketItems.filter(t => t.status === 'past').length), color: '#22c55e' },
             { icon: 'storefront-outline' as const, label: 'Listed', value: String(activeListings), color: '#F59E0B' },
-            { icon: 'card-outline' as const, label: 'Spent', value: `$${totalSpent}`, color: '#818CF8' },
+            { icon: 'cash-outline' as const, label: 'Earned', value: `$${resaleBalance.toFixed(2)}`, color: '#22C55E' },
           ].map((s, i) => (
             <View
               key={i}
@@ -699,34 +765,8 @@ export default function VaultScreen() {
         </View>
       )}
 
-      {/* Resale proceeds */}
-      <Pressable
-        style={[styles.proceedsCard, { backgroundColor: '#22C55E12', borderColor: '#22C55E42' }]}
-        onPress={() => vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
-        testID="resale-proceeds-card"
-      >
-        <View style={[styles.proceedsIcon, { backgroundColor: '#22C55E20' }]}>
-          <Ionicons name="cash-outline" size={20} color="#22C55E" />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.proceedsLabel, { color: C.textMuted }]}>RESALE PROCEEDS</Text>
-          <Text style={[styles.proceedsValue, { color: C.text }]}>
-            {vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)} available` : 'Loading balance…'}
-          </Text>
-          <Text style={[styles.proceedsHint, { color: C.textMuted }]}>
-            {!vaultBalanceHydrated
-              ? 'Checking completed resale payouts'
-              : resaleBalance > 0 ? 'Funds from completed ticket sales' : 'No funds currently available'}
-          </Text>
-        </View>
-        <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
-          <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
-            {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'Paid out'}
-          </Text>
-          {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
-        </View>
-      </Pressable>
-
+      {viewMode === 'vault' ? (
+        <>
       {/* Vault categories */}
       <ScrollView
         horizontal
@@ -815,6 +855,8 @@ export default function VaultScreen() {
 
       {/* Ticket lifecycle tabs stay scoped to ticket items */}
       {categoryFilter === 'concert' && (
+        <>
+        <Text style={[styles.sectionEyebrow, { color: C.textMuted }]}>TICKET STATUS</Text>
         <View style={[styles.filterRow, { backgroundColor: C.card, borderColor: C.border }]}>
           {(['upcoming', 'past'] as Filter[]).map(f => (
             <Pressable
@@ -832,6 +874,7 @@ export default function VaultScreen() {
             </Pressable>
           ))}
         </View>
+        </>
       )}
 
       {filtered.length === 0 ? (
@@ -895,6 +938,66 @@ export default function VaultScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
+        </>
+      ) : (
+        <ScrollView style={styles.resaleView} contentContainerStyle={styles.resaleViewContent} showsVerticalScrollIndicator={false}>
+          <Pressable
+            style={[styles.proceedsCard, { backgroundColor: '#22C55E12', borderColor: '#22C55E42' }]}
+            onPress={() => vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
+            testID="resale-proceeds-card"
+          >
+            <View style={[styles.proceedsIcon, { backgroundColor: '#22C55E20' }]}>
+              <Ionicons name="cash-outline" size={20} color="#22C55E" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.proceedsLabel, { color: C.textMuted }]}>AVAILABLE EARNINGS</Text>
+              <Text style={[styles.proceedsValue, { color: C.text }]}>
+                {vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)}` : 'Loading balance…'}
+              </Text>
+              <Text style={[styles.proceedsHint, { color: C.textMuted }]}>
+                {!vaultBalanceHydrated ? 'Checking completed resale payouts' : 'Net proceeds from completed sales'}
+              </Text>
+            </View>
+            <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
+              <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
+                {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'Paid out'}
+              </Text>
+              {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
+            </View>
+          </Pressable>
+
+          <View style={styles.resaleSectionHeader}>
+            <View>
+              <Text style={[styles.sectionTitle, { color: C.text }]}>Your listings</Text>
+              <Text style={[styles.sectionSub, { color: C.textMuted }]}>Tickets and usernames currently for sale</Text>
+            </View>
+            <Text style={[styles.resaleCount, { color: C.textMuted }]}>{resaleListings.length}</Text>
+          </View>
+
+          {resaleListings.length === 0 ? (
+            <View style={styles.resaleEmpty}>
+              <View style={[styles.resaleEmptyIcon, { backgroundColor: C.surface }]}>
+                <Ionicons name="storefront-outline" size={30} color={C.textMuted} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: C.text }]}>Nothing listed yet</Text>
+              <Text style={[styles.emptyText, { color: C.textMuted }]}>
+                List a ticket or username from your Vault and manage it here.
+              </Text>
+              <Pressable
+                style={[styles.discoverBtn, { backgroundColor: C.primary }]}
+                onPress={() => setViewMode('vault')}
+              >
+                <Ionicons name="wallet-outline" size={15} color="#fff" />
+                <Text style={styles.discoverBtnText}>View Vault</Text>
+              </Pressable>
+            </View>
+          ) : (
+            resaleListings.map(listing => (
+              <ResaleListingCard key={listing.id} listing={listing} onCancel={handleCancelListing} />
+            ))
+          )}
+        </ScrollView>
+      )}
 
       <ListForResaleModal
         visible={modalTicket !== null}
@@ -932,6 +1035,10 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 13, marginTop: 2 },
   countBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1 },
   countText: { fontSize: 13, fontWeight: '700' },
+  primaryTabs: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 12, padding: 4, borderRadius: 16, borderWidth: 1 },
+  primaryTab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 9 },
+  primaryTabLabel: { fontSize: 14, fontWeight: '800' },
+  primaryTabCaption: { fontSize: 9, marginTop: 1 },
 
   statsGrid: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 12, borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
   statItem: { flex: 1, alignItems: 'center', paddingVertical: 14, gap: 3 },
@@ -951,6 +1058,26 @@ const styles = StyleSheet.create({
   categoryChipText: { fontSize: 12, fontWeight: '700' },
   categoryChipCount: { minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   categoryChipCountText: { fontSize: 10, fontWeight: '800' },
+  sectionEyebrow: { marginHorizontal: 20, marginBottom: 6, fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+  resaleView: { flex: 1 },
+  resaleViewContent: { paddingHorizontal: 20, paddingBottom: 100 },
+  resaleSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 12 },
+  sectionTitle: { fontSize: 18, fontWeight: '800' },
+  sectionSub: { fontSize: 11, marginTop: 3 },
+  resaleCount: { fontSize: 15, fontWeight: '800' },
+  resaleListingCard: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, overflow: 'hidden', marginBottom: 12 },
+  resaleListingImage: { width: 96, minHeight: 132 },
+  resaleListingBody: { flex: 1, padding: 12, justifyContent: 'space-between' },
+  resaleListingTop: { flexDirection: 'row', gap: 8 },
+  resaleListingTitle: { fontSize: 15, lineHeight: 19, fontWeight: '800' },
+  resaleListingMeta: { fontSize: 11, marginTop: 4 },
+  resaleListingPrice: { fontSize: 17, fontWeight: '900' },
+  resaleListingBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12 },
+  listedStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5 },
+  listedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#F59E0B' },
+  listedStatusText: { color: '#F59E0B', fontSize: 10, fontWeight: '800' },
+  resaleEmpty: { alignItems: 'center', paddingTop: 54, paddingHorizontal: 20, gap: 10 },
+  resaleEmptyIcon: { width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
 
   successBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, borderRadius: 10, padding: 12, borderWidth: 1, marginBottom: 8 },
   successText: { fontSize: 13, fontWeight: '600', flex: 1 },
