@@ -282,8 +282,8 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Profile banner */}
-        <View style={styles.bannerSection}>
+        {/* Profile hero: banner sits behind the avatar and identity */}
+        <View style={styles.profileHero}>
           <Pressable
             testID="profile-banner-button"
             style={[styles.banner, { backgroundColor: C.surface, borderColor: C.border }]}
@@ -308,7 +308,6 @@ export default function ProfileScreen() {
               <Ionicons name={user?.bannerImage ? 'pencil' : 'add'} size={16} color={C.text} />
             </View>
           </Pressable>
-        </View>
 
         {/* Avatar + info */}
         {(() => {
@@ -381,6 +380,7 @@ export default function ProfileScreen() {
             </View>
           );
         })()}
+        </View>
 
         {/* Following — Instagram/X stories row */}
         {followedOrganizers.size > 0 && (
@@ -1020,8 +1020,8 @@ const styles = StyleSheet.create({
   editBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   editBtnText: { fontSize: 14, fontWeight: '600' },
 
-  bannerSection: { marginHorizontal: 20, marginTop: 4 },
-  banner: { height: 148, borderRadius: 20, borderWidth: 1, overflow: 'hidden', position: 'relative' },
+  profileHero: { marginHorizontal: 20, marginTop: 4, position: 'relative' },
+  banner: { height: 156, borderRadius: 20, borderWidth: 1, overflow: 'hidden', position: 'relative' },
   bannerImage: { width: '100%', height: '100%' },
   bannerEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5 },
   bannerEmptyIcon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
@@ -1048,7 +1048,7 @@ const styles = StyleSheet.create({
   orgSheetUnfollow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 16, paddingVertical: 13, marginBottom: 4 },
   orgSheetUnfollowText: { fontSize: 14, fontWeight: '700', color: '#F87171' },
 
-  avatarSection: { alignItems: 'center', paddingVertical: 20 },
+  avatarSection: { alignItems: 'center', paddingTop: 0, paddingBottom: 20, marginTop: -52 },
   avatarRing: { width: 100, height: 100, borderRadius: 50, borderWidth: 2, padding: 4, marginBottom: 14 },
   avatar: { flex: 1, borderRadius: 50, alignItems: 'center', justifyContent: 'center' },
   initials: { fontSize: 32, fontWeight: '900', letterSpacing: -1 },
