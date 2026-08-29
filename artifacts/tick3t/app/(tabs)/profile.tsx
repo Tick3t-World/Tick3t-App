@@ -580,7 +580,7 @@ export default function ProfileScreen() {
                         >
                           <View style={[styles.orgSheetEventDot, { backgroundColor: color }]} />
                           <View style={{ flex: 1 }}>
-                            <Text style={[styles.orgSheetEventName, { color: C.text }]} numberOfLines={1}>{ev.name}</Text>
+                            <Text style={[styles.orgSheetEventName, { color: C.text }]} numberOfLines={1}>{ev.title}</Text>
                             <Text style={[styles.orgSheetEventMeta, { color: C.textMuted }]} numberOfLines={1}>
                               {ev.date} · {ev.location.split(',')[0]}
                             </Text>

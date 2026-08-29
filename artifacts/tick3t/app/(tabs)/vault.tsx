@@ -15,6 +15,7 @@ import AuthPrompt from '@/components/AuthPrompt';
 
 type Filter = 'upcoming' | 'past';
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
+type VaultCategoryFilter = 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
 
 const SORT_OPTIONS: { label: string; value: SortKey }[] = [
   { label: 'Newest', value: 'date-desc' },
@@ -23,6 +24,17 @@ const SORT_OPTIONS: { label: string; value: SortKey }[] = [
   { label: 'Price ↓', value: 'price-desc' },
   { label: 'A → Z', value: 'name' },
 ];
+
+const CATEGORY_OPTIONS: { label: string; shortLabel: string; value: VaultCategoryFilter; icon: React.ComponentProps<typeof Ionicons>['name']; color: string }[] = [
+  { label: 'Tickets', shortLabel: 'Tickets', value: 'concert', icon: 'ticket-outline', color: '#38BDF8' },
+  { label: 'Memberships', shortLabel: 'Memberships', value: 'membership', icon: 'people-outline', color: '#A78BFA' },
+  { label: 'Credentials', shortLabel: 'Credentials', value: 'course', icon: 'school-outline', color: '#22C55E' },
+  { label: 'Gift Cards', shortLabel: 'Gift Cards', value: 'giftcard', icon: 'gift-outline', color: '#F59E0B' },
+  { label: 'Badges', shortLabel: 'Badges', value: 'badge', icon: 'ribbon-outline', color: '#EC4899' },
+  { label: 'Usernames', shortLabel: 'Usernames', value: 'username', icon: 'at-outline', color: '#06B6D4' },
+];
+
+const getVaultCategory = (item: PurchasedTicket): VaultCategoryFilter => item.category ?? 'concert';
 
 // ── Transfer Modal ────────────────────────────────────────────────────────────
 
@@ -274,7 +286,7 @@ function VaultTicketCard({
           </Pressable>
         </View>
 
-        {upcoming && (
+        {upcoming && getVaultCategory(ticket) === 'concert' && (
           <View style={styles.resaleRow}>
             {isListed ? (
               <Pressable
@@ -300,31 +312,288 @@ function VaultTicketCard({
   );
 }
 
+function VaultAssetCard({
+  item,
+  isListed,
+  listedListingId,
+  onListResale,
+  onCancelListing,
+}: {
+  item: PurchasedTicket;
+  isListed: boolean;
+  listedListingId?: string;
+  onListResale: (item: PurchasedTicket) => void;
+  onCancelListing: (listingId: string) => void;
+}) {
+  const { colors: C } = useTheme();
+  const category = getVaultCategory(item);
+  const meta = CATEGORY_OPTIONS.find(option => option.value === category) ?? CATEGORY_OPTIONS[0];
+  const canResell = category === 'username';
+
+  return (
+    <View style={[styles.assetCard, { backgroundColor: C.card, borderColor: meta.color + '55' }]}>
+      <View style={styles.assetImageWrap}>
+        <Image source={{ uri: item.eventImage }} style={styles.assetImage} />
+        <View style={[styles.assetImageOverlay, { backgroundColor: meta.color + 'B8' }]} />
+        <View style={styles.assetHeroContent}>
+          <View style={[styles.assetIcon, { backgroundColor: 'rgba(5,12,24,0.42)' }]}>
+            <Ionicons name={meta.icon} size={24} color="#fff" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.assetCategory}>{meta.label.toUpperCase()}</Text>
+            <Text style={styles.assetTitle} numberOfLines={2}>{item.eventTitle}</Text>
+            <Text style={styles.assetIssuer}>{item.issuer ?? item.eventLocation}</Text>
+          </View>
+          {item.isNFT && (
+            <View style={styles.assetNftBadge}>
+              <Text style={styles.assetNftText}>⬡ NFT</Text>
+            </View>
+          )}
+        </View>
+      </View>
+
+      <View style={styles.assetBody}>
+        {!!item.description && (
+          <Text style={[styles.assetDescription, { color: C.textSecondary }]}>{item.description}</Text>
+        )}
+        <View style={styles.assetDetails}>
+          <View style={styles.assetDetail}>
+            <Text style={[styles.infoLabel, { color: C.textMuted }]}>TYPE</Text>
+            <Text style={[styles.infoValue, { color: C.text }]} numberOfLines={1}>{item.tierName}</Text>
+          </View>
+          <View style={styles.assetDetail}>
+            <Text style={[styles.infoLabel, { color: C.textMuted }]}>{category === 'giftcard' ? 'VALUE' : 'ISSUED'}</Text>
+            <Text style={[styles.infoValue, { color: C.text }]} numberOfLines={1}>
+              {category === 'giftcard' ? `$${item.tierPrice}` : item.eventDate.replace('Issued ', '').replace('Earned ', '')}
+            </Text>
+          </View>
+          <View style={styles.assetDetail}>
+            <Text style={[styles.infoLabel, { color: C.textMuted }]}>ID</Text>
+            <Text style={[styles.infoValue, { color: C.text }]} numberOfLines={1}>{item.serialNumber ?? item.keyCode}</Text>
+          </View>
+        </View>
+
+        {!!item.expiresAt && (
+          <View style={[styles.assetMetaRow, { borderTopColor: C.border }]}>
+            <Ionicons name="time-outline" size={14} color={C.textMuted} />
+            <Text style={[styles.assetMetaText, { color: C.textMuted }]}>Valid until {item.expiresAt}</Text>
+          </View>
+        )}
+
+        {canResell && (
+          <View style={styles.resaleRow}>
+            {isListed ? (
+              <Pressable
+                style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
+                onPress={() => listedListingId && onCancelListing(listedListingId)}
+                testID={`cancel-asset-listing-${item.id}`}
+              >
+                <Ionicons name="close-circle-outline" size={14} color="#F59E0B" />
+                <Text style={[styles.cancelListingText, { color: '#F59E0B' }]}>Cancel Listing</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                style={[styles.resaleBtn, { backgroundColor: meta.color }]}
+                onPress={() => onListResale(item)}
+                testID={`resell-asset-${item.id}`}
+              >
+                <Ionicons name="storefront-outline" size={14} color="#fff" />
+                <Text style={styles.resaleBtnText}>List Username for Resale</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function WithdrawalModal({
+  visible,
+  balance,
+  onClose,
+  onConfirm,
+}: {
+  visible: boolean;
+  balance: number;
+  onClose: () => void;
+  onConfirm: (amount: number, payoutDetails: string) => Promise<void>;
+}) {
+  const { colors: C } = useTheme();
+  const [amount, setAmount] = useState('');
+  const [payoutDetails, setPayoutDetails] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [doneAmount, setDoneAmount] = useState<number | null>(null);
+
+  const reset = () => {
+    setAmount('');
+    setPayoutDetails('');
+    setError('');
+    setLoading(false);
+    setDoneAmount(null);
+  };
+
+  const handleClose = () => {
+    reset();
+    onClose();
+  };
+
+  const handleWithdraw = async () => {
+    const value = Number(amount);
+    const destination = payoutDetails.trim();
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('Enter a valid withdrawal amount.');
+      return;
+    }
+    if (value > balance) {
+      setError(`You can withdraw up to $${balance.toFixed(2)}.`);
+      return;
+    }
+    if (!destination.includes('@') && !destination.startsWith('EQ') && !destination.startsWith('UQ')) {
+      setError('Enter a valid PayNow email or TON wallet address.');
+      return;
+    }
+
+    setError('');
+    setLoading(true);
+    try {
+      await onConfirm(value, destination);
+      setDoneAmount(value);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Withdrawal could not be completed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
+      <Pressable style={styles.backdrop} onPress={handleClose} />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap}>
+        <View style={[styles.sheet, { backgroundColor: C.card }]}>
+          <View style={[styles.handle, { backgroundColor: C.border }]} />
+          {doneAmount !== null ? (
+            <View style={styles.doneWrap}>
+              <View style={[styles.doneCircle, { backgroundColor: '#22C55E22' }]}>
+                <Ionicons name="checkmark-circle" size={52} color="#22C55E" />
+              </View>
+              <Text style={[styles.doneTitle, { color: C.text }]}>Withdrawal Requested</Text>
+              <Text style={[styles.doneSub, { color: C.textMuted }]}>
+                ${doneAmount.toFixed(2)} is on its way. This demo stores the updated balance locally.
+              </Text>
+              <Pressable style={[styles.withdrawDoneBtn, { backgroundColor: C.primary }]} onPress={handleClose}>
+                <Text style={styles.transferBtnText}>Done</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Resale Funds</Text>
+              <Text style={[styles.modalSub, { color: C.textMuted }]}>
+                Transfer proceeds from sold tickets to PayNow or a TON wallet.
+              </Text>
+
+              <View style={[styles.withdrawBalance, { backgroundColor: C.background, borderColor: C.border }]}>
+                <Text style={[styles.withdrawBalanceLabel, { color: C.textMuted }]}>AVAILABLE TO WITHDRAW</Text>
+                <Text style={[styles.withdrawBalanceValue, { color: '#22C55E' }]}>${balance.toFixed(2)}</Text>
+              </View>
+
+              <Text style={[styles.inputLabel, { color: C.textMuted }]}>Amount</Text>
+              <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
+                <Text style={[styles.withdrawDollar, { color: C.textMuted }]}>$</Text>
+                <TextInput
+                  style={[styles.input, { color: C.text }]}
+                  placeholder={balance.toFixed(2)}
+                  placeholderTextColor={C.textMuted}
+                  value={amount}
+                  onChangeText={text => { setAmount(text); setError(''); }}
+                  keyboardType="decimal-pad"
+                  testID="withdraw-amount-input"
+                />
+                <Pressable onPress={() => setAmount(balance.toFixed(2))}>
+                  <Text style={[styles.maxText, { color: C.primary }]}>MAX</Text>
+                </Pressable>
+              </View>
+
+              <Text style={[styles.inputLabel, { color: C.textMuted, marginTop: 14 }]}>Payout destination</Text>
+              <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
+                <Ionicons name="wallet-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
+                <TextInput
+                  style={[styles.input, { color: C.text }]}
+                  placeholder="PayNow email or TON wallet (EQ…)"
+                  placeholderTextColor={C.textMuted}
+                  value={payoutDetails}
+                  onChangeText={text => { setPayoutDetails(text); setError(''); }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  testID="withdraw-destination-input"
+                />
+              </View>
+              {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+              <View style={[styles.warnBox, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
+                <Ionicons name="information-circle-outline" size={15} color="#818CF8" />
+                <Text style={[styles.warnText, { color: '#818CF8' }]}>
+                  Demo withdrawal only — no real bank or crypto transfer is initiated.
+                </Text>
+              </View>
+
+              <View style={styles.modalActions}>
+                <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
+                  <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.transferBtn, { backgroundColor: '#22C55E' }, loading && { opacity: 0.65 }]}
+                  onPress={handleWithdraw}
+                  disabled={loading || balance <= 0}
+                  testID="confirm-withdraw-button"
+                >
+                  {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.transferBtnText}>Withdraw Funds</Text>}
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 // ── Vault Screen ──────────────────────────────────────────────────────────────
 
 export default function VaultScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
-  const { tickets, listedTicketIds, marketplace, addMarketplaceListing, cancelListing, transferTicket } = useApp();
+  const {
+    tickets, listedTicketIds, marketplace, addMarketplaceListing, cancelListing,
+    transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
+  } = useApp();
   const router = useRouter();
 
   // All hooks before any early return
   const [filter, setFilter] = useState<Filter>('upcoming');
+  const [categoryFilter, setCategoryFilter] = useState<VaultCategoryFilter>('concert');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('date-desc');
   const [showSort, setShowSort] = useState(false);
   const [modalTicket, setModalTicket] = useState<PurchasedTicket | null>(null);
   const [transferTicketItem, setTransferTicketItem] = useState<PurchasedTicket | null>(null);
+  const [withdrawVisible, setWithdrawVisible] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
   const filtered = useMemo(() => {
-    let list = tickets.filter(t => t.status === filter);
+    let list = tickets.filter(item => getVaultCategory(item) === categoryFilter);
+    if (categoryFilter === 'concert') {
+      list = list.filter(item => item.status === filter);
+    }
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(t =>
         t.eventTitle.toLowerCase().includes(q) ||
         t.eventLocation.toLowerCase().includes(q) ||
-        t.tierName.toLowerCase().includes(q)
+        t.tierName.toLowerCase().includes(q) ||
+        t.issuer?.toLowerCase().includes(q) ||
+        t.description?.toLowerCase().includes(q)
       );
     }
     return [...list].sort((a, b) => {
@@ -336,7 +605,7 @@ export default function VaultScreen() {
         default: return new Date(b.purchasedAt).getTime() - new Date(a.purchasedAt).getTime();
       }
     });
-  }, [tickets, filter, search, sortBy]);
+  }, [tickets, filter, categoryFilter, search, sortBy]);
 
   if (!isAuthenticated) {
     return (
@@ -356,19 +625,30 @@ export default function VaultScreen() {
     );
   }
 
-  const totalSpent = tickets.reduce((s, t) => s + t.totalPaid, 0);
+  const ticketItems = tickets.filter(item => getVaultCategory(item) === 'concert');
+  const totalSpent = ticketItems.reduce((s, t) => s + t.totalPaid, 0);
   const activeListings = [...listedTicketIds].length;
   const currentSortLabel = SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? 'Newest';
+  const currentCategory = CATEGORY_OPTIONS.find(option => option.value === categoryFilter) ?? CATEGORY_OPTIONS[0];
+  const categoryCounts = CATEGORY_OPTIONS.reduce<Record<VaultCategoryFilter, number>>((counts, option) => {
+    counts[option.value] = tickets.filter(item => getVaultCategory(item) === option.value).length;
+    return counts;
+  }, { concert: 0, membership: 0, course: 0, giftcard: 0, badge: 0, username: 0 });
 
   const showSuccess = (msg: string) => {
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(''), 5000);
   };
 
-  const handleConfirmListing = (ticket: PurchasedTicket, price: number) => {
-    addMarketplaceListing(ticket, price);
-    setModalTicket(null);
-    showSuccess(`Listed for $${price}! Your ticket is now live in the Marketplace.`);
+  const handleConfirmListing = async (ticket: PurchasedTicket, price: number) => {
+    try {
+      await addMarketplaceListing(ticket, price);
+      setModalTicket(null);
+      showSuccess(`Listed for $${price}! Your item is now live in the Marketplace.`);
+    } catch (err) {
+      setModalTicket(null);
+      showSuccess(err instanceof Error ? err.message : 'This item could not be listed.');
+    }
   };
 
   const handleCancelListing = (listingId: string) => {
@@ -394,16 +674,16 @@ export default function VaultScreen() {
         </View>
         <View style={[styles.countBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
           <Ionicons name="wallet-outline" size={13} color={C.primary} />
-          <Text style={[styles.countText, { color: C.primary }]}>{tickets.length} ticket{tickets.length !== 1 ? 's' : ''}</Text>
+          <Text style={[styles.countText, { color: C.primary }]}>{tickets.length} item{tickets.length !== 1 ? 's' : ''}</Text>
         </View>
       </View>
 
-      {/* Stats grid (only when tickets exist) */}
+      {/* Stats grid */}
       {tickets.length > 0 && (
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
           {[
-            { icon: 'ticket-outline' as const, label: 'Upcoming', value: String(tickets.filter(t => t.status === 'upcoming').length), color: C.primary },
-            { icon: 'checkmark-circle-outline' as const, label: 'Attended', value: String(tickets.filter(t => t.status === 'past').length), color: '#22c55e' },
+            { icon: 'ticket-outline' as const, label: 'Upcoming', value: String(ticketItems.filter(t => t.status === 'upcoming').length), color: C.primary },
+            { icon: 'checkmark-circle-outline' as const, label: 'Attended', value: String(ticketItems.filter(t => t.status === 'past').length), color: '#22c55e' },
             { icon: 'storefront-outline' as const, label: 'Listed', value: String(activeListings), color: '#F59E0B' },
             { icon: 'card-outline' as const, label: 'Spent', value: `$${totalSpent}`, color: '#818CF8' },
           ].map((s, i) => (
@@ -419,13 +699,69 @@ export default function VaultScreen() {
         </View>
       )}
 
+      {/* Resale proceeds */}
+      <Pressable
+        style={[styles.proceedsCard, { backgroundColor: '#22C55E12', borderColor: '#22C55E42' }]}
+        onPress={() => vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
+        testID="resale-proceeds-card"
+      >
+        <View style={[styles.proceedsIcon, { backgroundColor: '#22C55E20' }]}>
+          <Ionicons name="cash-outline" size={20} color="#22C55E" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.proceedsLabel, { color: C.textMuted }]}>RESALE PROCEEDS</Text>
+          <Text style={[styles.proceedsValue, { color: C.text }]}>
+            {vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)} available` : 'Loading balance…'}
+          </Text>
+          <Text style={[styles.proceedsHint, { color: C.textMuted }]}>
+            {!vaultBalanceHydrated
+              ? 'Checking completed resale payouts'
+              : resaleBalance > 0 ? 'Funds from completed ticket sales' : 'No funds currently available'}
+          </Text>
+        </View>
+        <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
+          <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
+            {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'Paid out'}
+          </Text>
+          {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
+        </View>
+      </Pressable>
+
+      {/* Vault categories */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryScroll}
+      >
+        {CATEGORY_OPTIONS.map(option => {
+          const active = categoryFilter === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              style={[
+                styles.categoryChip,
+                { backgroundColor: active ? option.color + '22' : C.card, borderColor: active ? option.color : C.border },
+              ]}
+              onPress={() => { setCategoryFilter(option.value); setSearch(''); setShowSort(false); }}
+              testID={`vault-category-${option.value}`}
+            >
+              <Ionicons name={option.icon} size={14} color={active ? option.color : C.textMuted} />
+              <Text style={[styles.categoryChipText, { color: active ? option.color : C.textSecondary }]}>{option.shortLabel}</Text>
+              <View style={[styles.categoryChipCount, { backgroundColor: active ? option.color : C.surface }]}>
+                <Text style={[styles.categoryChipCountText, { color: active ? '#fff' : C.textMuted }]}>{categoryCounts[option.value]}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
       {/* Success / info banner */}
       {successMsg ? (
         <View style={[styles.successBanner, { backgroundColor: C.primary + '20', borderColor: C.primary + '50' }]}>
           <Ionicons name="checkmark-circle" size={16} color={C.primary} />
           <Text style={[styles.successText, { color: C.primary }]}>{successMsg}</Text>
         </View>
-      ) : tickets.length > 0 && (
+      ) : categoryFilter === 'concert' && ticketItems.length > 0 && (
         <View style={[styles.nftBanner, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
           <Text style={styles.nftBannerText}>⬡ Your tickets are NFTs on the TON blockchain · Show QR at entry</Text>
         </View>
@@ -477,43 +813,51 @@ export default function VaultScreen() {
         </View>
       )}
 
-      {/* Filter tabs */}
-      <View style={[styles.filterRow, { backgroundColor: C.card, borderColor: C.border }]}>
-        {(['upcoming', 'past'] as Filter[]).map(f => (
-          <Pressable
-            key={f}
-            style={[styles.filterTab, filter === f && { borderBottomColor: C.primary, borderBottomWidth: 2 }]}
-            onPress={() => setFilter(f)}
-          >
-            <Text style={[styles.filterTabText, { color: filter === f ? C.primary : C.textMuted }]}>
-              {f === 'upcoming' ? '🎟 Upcoming' : '✓ Past'}
-              {'  '}
-              <Text style={[styles.filterCount, { color: filter === f ? C.primary : C.textMuted }]}>
-                {tickets.filter(t => t.status === f).length}
+      {/* Ticket lifecycle tabs stay scoped to ticket items */}
+      {categoryFilter === 'concert' && (
+        <View style={[styles.filterRow, { backgroundColor: C.card, borderColor: C.border }]}>
+          {(['upcoming', 'past'] as Filter[]).map(f => (
+            <Pressable
+              key={f}
+              style={[styles.filterTab, filter === f && { borderBottomColor: C.primary, borderBottomWidth: 2 }]}
+              onPress={() => setFilter(f)}
+            >
+              <Text style={[styles.filterTabText, { color: filter === f ? C.primary : C.textMuted }]}>
+                {f === 'upcoming' ? '🎟 Upcoming' : '✓ Past'}
+                {'  '}
+                <Text style={[styles.filterCount, { color: filter === f ? C.primary : C.textMuted }]}>
+                  {ticketItems.filter(t => t.status === f).length}
+                </Text>
               </Text>
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       {filtered.length === 0 ? (
         <View style={styles.empty}>
-          <Ionicons name={search ? 'search-outline' : filter === 'upcoming' ? 'ticket-outline' : 'time-outline'} size={60} color={C.textMuted} />
+          <Ionicons name={search ? 'search-outline' : currentCategory.icon} size={60} color={C.textMuted} />
           <Text style={[styles.emptyTitle, { color: C.text }]}>
-            {search ? `No results for "${search}"` : filter === 'upcoming' ? 'No upcoming tickets' : 'No past events'}
+            {search
+              ? `No results for "${search}"`
+              : categoryFilter === 'concert'
+                ? filter === 'upcoming' ? 'No upcoming tickets' : 'No past events'
+                : `No ${currentCategory.label.toLowerCase()} yet`}
           </Text>
           <Text style={[styles.emptyText, { color: C.textMuted }]}>
             {search
               ? 'Try a different search term.'
-              : filter === 'upcoming'
-              ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
-              : 'Events you attend will show up here after the event date.'}
+              : categoryFilter === 'concert'
+                ? filter === 'upcoming'
+                  ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
+                  : 'Events you attend will show up here after the event date.'
+                : `Your ${currentCategory.label.toLowerCase()} will appear here when they are issued.`}
           </Text>
           {search ? (
             <Pressable style={[styles.discoverBtn, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border }]} onPress={() => setSearch('')}>
               <Text style={[styles.discoverBtnText, { color: C.textSecondary }]}>Clear search</Text>
             </Pressable>
-          ) : filter === 'upcoming' && (
+          ) : categoryFilter === 'concert' && filter === 'upcoming' && (
             <Pressable
               style={[styles.discoverBtn, { backgroundColor: C.primary }]}
               onPress={() => router.push('/' as any)}
@@ -528,14 +872,24 @@ export default function VaultScreen() {
           data={filtered}
           keyExtractor={t => t.id}
           renderItem={({ item }) => (
-            <VaultTicketCard
-              ticket={item}
-              isListed={listedTicketIds.has(item.id)}
-              listedListingId={getListingId(item.id)}
-              onListResale={setModalTicket}
-              onCancelListing={handleCancelListing}
-              onTransfer={setTransferTicketItem}
-            />
+            getVaultCategory(item) === 'concert' ? (
+              <VaultTicketCard
+                ticket={item}
+                isListed={listedTicketIds.has(item.id)}
+                listedListingId={getListingId(item.id)}
+                onListResale={setModalTicket}
+                onCancelListing={handleCancelListing}
+                onTransfer={setTransferTicketItem}
+              />
+            ) : (
+              <VaultAssetCard
+                item={item}
+                isListed={listedTicketIds.has(item.id)}
+                listedListingId={getListingId(item.id)}
+                onListResale={setModalTicket}
+                onCancelListing={handleCancelListing}
+              />
+            )
           )}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
@@ -555,6 +909,16 @@ export default function VaultScreen() {
         onClose={() => setTransferTicketItem(null)}
         onConfirm={handleTransferConfirm}
       />
+
+      <WithdrawalModal
+        visible={withdrawVisible}
+        balance={resaleBalance}
+        onClose={() => setWithdrawVisible(false)}
+        onConfirm={async (amount, payoutDetails) => {
+          await withdrawResaleFunds(amount, payoutDetails);
+          showSuccess(`Withdrawal of $${amount.toFixed(2)} requested.`);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -573,6 +937,20 @@ const styles = StyleSheet.create({
   statItem: { flex: 1, alignItems: 'center', paddingVertical: 14, gap: 3 },
   statValue: { fontSize: 20, fontWeight: '800' },
   statLabel: { fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.8 },
+
+  proceedsCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, marginBottom: 12, borderRadius: 16, borderWidth: 1, padding: 14 },
+  proceedsIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  proceedsLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 1.1, marginBottom: 2 },
+  proceedsValue: { fontSize: 17, fontWeight: '800', marginBottom: 2 },
+  proceedsHint: { fontSize: 10 },
+  withdrawPill: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 20, paddingHorizontal: 11, paddingVertical: 7 },
+  withdrawPillText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+
+  categoryScroll: { paddingHorizontal: 20, gap: 8, paddingBottom: 12 },
+  categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 20, borderWidth: 1, paddingLeft: 11, paddingRight: 6, paddingVertical: 7 },
+  categoryChipText: { fontSize: 12, fontWeight: '700' },
+  categoryChipCount: { minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
+  categoryChipCountText: { fontSize: 10, fontWeight: '800' },
 
   successBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, borderRadius: 10, padding: 12, borderWidth: 1, marginBottom: 8 },
   successText: { fontSize: 13, fontWeight: '600', flex: 1 },
@@ -630,6 +1008,24 @@ const styles = StyleSheet.create({
   cancelListingBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 10, borderWidth: 1 },
   cancelListingText: { fontSize: 13, fontWeight: '700' },
 
+  assetCard: { borderRadius: 18, overflow: 'hidden', marginBottom: 16, borderWidth: 1 },
+  assetImageWrap: { height: 154, position: 'relative' },
+  assetImage: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  assetImageOverlay: { ...StyleSheet.absoluteFillObject },
+  assetHeroContent: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', alignItems: 'flex-end', gap: 12, padding: 16 },
+  assetIcon: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  assetCategory: { color: 'rgba(255,255,255,0.72)', fontSize: 9, fontWeight: '800', letterSpacing: 1.2, marginBottom: 3 },
+  assetTitle: { color: '#fff', fontSize: 19, fontWeight: '900', letterSpacing: -0.3, marginBottom: 3 },
+  assetIssuer: { color: 'rgba(255,255,255,0.82)', fontSize: 11, fontWeight: '600' },
+  assetNftBadge: { alignSelf: 'flex-start', backgroundColor: 'rgba(5,12,24,0.45)', borderRadius: 14, paddingHorizontal: 8, paddingVertical: 5 },
+  assetNftText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  assetBody: { padding: 15, gap: 13 },
+  assetDescription: { fontSize: 13, lineHeight: 19 },
+  assetDetails: { flexDirection: 'row', gap: 8 },
+  assetDetail: { flex: 1, minWidth: 0 },
+  assetMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, paddingTop: 11 },
+  assetMetaText: { fontSize: 11, fontWeight: '600' },
+
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40, paddingBottom: 60, gap: 12 },
   emptyTitle: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 21 },
@@ -654,6 +1050,11 @@ const styles = StyleSheet.create({
   inputWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 6 },
   input: { flex: 1, fontSize: 15 },
   errorText: { color: '#EF4444', fontSize: 12, marginBottom: 10 },
+  withdrawDollar: { fontSize: 17, fontWeight: '800', marginRight: 5 },
+  maxText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.6 },
+  withdrawBalance: { borderRadius: 14, borderWidth: 1, padding: 16, marginBottom: 18 },
+  withdrawBalanceLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 1.1, marginBottom: 5 },
+  withdrawBalanceValue: { fontSize: 28, fontWeight: '900', letterSpacing: -0.7 },
 
   warnBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 10, padding: 12, borderWidth: 1, marginTop: 10, marginBottom: 20 },
   warnText: { flex: 1, fontSize: 12, lineHeight: 17 },
@@ -668,4 +1069,5 @@ const styles = StyleSheet.create({
   doneCircle: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
   doneTitle: { fontSize: 22, fontWeight: '800' },
   doneSub: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  withdrawDoneBtn: { marginTop: 12, minWidth: 130, borderRadius: 12, alignItems: 'center', paddingVertical: 13, paddingHorizontal: 20 },
 });

@@ -16,6 +16,8 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
   const C = Colors.dark;
   const [price, setPrice] = useState('');
   const [error, setError] = useState('');
+  const category = ticket?.category ?? 'concert';
+  const canResell = category === 'concert' || category === 'username';
 
   const handleConfirm = () => {
     const num = parseFloat(price);
@@ -29,7 +31,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
     }
     setError('');
     setPrice('');
-    onConfirm(ticket!, num);
+    if (ticket && canResell) onConfirm(ticket, num);
   };
 
   const handleClose = () => {
@@ -38,9 +40,10 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
     onClose();
   };
 
-  if (!ticket) return null;
+  if (!ticket || !canResell) return null;
 
   const suggested = ticket.tierPrice * 1.1;
+  const itemLabel = category === 'username' ? 'Username' : 'Ticket';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose}>
@@ -50,7 +53,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
             {/* Handle */}
             <View style={[styles.handle, { backgroundColor: C.border }]} />
 
-            <Text style={[styles.title, { color: C.text }]}>List for Resale</Text>
+            <Text style={[styles.title, { color: C.text }]}>List {itemLabel} for Resale</Text>
             <Text style={[styles.subtitle, { color: C.textSecondary }]}>{ticket.eventTitle}</Text>
             <Text style={[styles.tier, { color: C.textMuted }]}>{ticket.tierName} · Qty ×{ticket.quantity}</Text>
 
@@ -83,7 +86,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
             {/* Platform fee note */}
             <View style={[styles.feeNote, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
               <Text style={[styles.feeNoteText, { color: '#818CF8' }]}>
-                ⬡ NFT transfer secured on TON blockchain · 5% platform fee applies · Paynow payout within 24 hrs
+                ⬡ NFT transfer secured on TON blockchain · 5% platform fee applies · Proceeds appear in your Vault balance
               </Text>
             </View>
 
@@ -93,7 +96,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
                 <Text style={[styles.cancelText, { color: C.textSecondary }]}>Cancel</Text>
               </Pressable>
               <Pressable style={[styles.confirmBtn, { backgroundColor: Colors.dark.primary }]} onPress={handleConfirm}>
-                <Text style={styles.confirmText}>List Ticket →</Text>
+                <Text style={styles.confirmText}>List {itemLabel} →</Text>
               </Pressable>
             </View>
           </Pressable>

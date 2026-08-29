@@ -2,8 +2,16 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
 import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
+import {
+  calculateBalanceAfterWithdrawal,
+  calculateResaleProceeds,
+  canResellVaultCategory,
+  normalizeVaultCategory,
+  prepareVaultHydration,
+} from './vaultUtils';
 
 const TICKETS_KEY = 'tick3t.vault.tickets';
+const VAULT_SEED_MIGRATION_KEY = 'tick3t.vault.seedMigration.v1';
 const USER_KEY = 'tick3t.mock-auth.user';
 const MARKETPLACE_KEY = 'tick3t.marketplace.listings';
 const LISTED_IDS_KEY = 'tick3t.marketplace.listed-ids';
@@ -16,6 +24,10 @@ const PRIMARY_SOCIAL_KEY = 'tick3t.primary.social';
 const NOTIF_READ_KEY = 'tick3t.notifications.readIds';
 const NOTIF_PREFS_KEY = 'tick3t.notifications.prefs';
 const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
+const RESALE_BALANCE_KEY = 'tick3t.vault.resaleBalance';
+
+// Seeded proceeds correspond to the completed $420 resale notification below.
+const INITIAL_RESALE_BALANCE = 399;
 
 // Seed notifications — always shown; read state persisted separately
 const SEED_NOTIFICATIONS: AppNotification[] = [
@@ -180,7 +192,7 @@ export const MOCK_ORGANIZERS: Record<string, OrganizerMeta> = {
 
 export type EventCategory =
   | 'Music Festival' | 'Art & Culture' | 'Tech & Networking'
-  | 'Gaming' | 'Beach Party' | 'Fashion';
+  | 'Gaming' | 'Beach Party' | 'Fashion' | 'Username';
 
 export type MarketplaceListing = {
   id: string;
@@ -198,6 +210,8 @@ export type MarketplaceListing = {
   quantity: number;
   listed: string;
   ticketId?: string; // vault ticket this was listed from (user listings only)
+  vaultCategory?: PurchasedTicket['category'];
+  vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;
 };
 
 // ── Mock data ─────────────────────────────────────────────────────────────────
@@ -351,6 +365,142 @@ export const INITIAL_MARKETPLACE: MarketplaceListing[] = [
   { id: 'm4', eventId: '6', eventTitle: 'Fashion Week Gala', eventDate: 'October 18, 2026', eventLocation: 'Manhattan Design Center', eventImage: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=400&h=300&fit=crop', eventCategory: 'Fashion', tierName: 'General', originalPrice: 360, resalePrice: 420, seller: 'style_trader', sellerVerified: true, quantity: 1, listed: '3 days ago' },
 ];
 
+const INITIAL_VAULT_ITEMS: PurchasedTicket[] = [
+  {
+    id: 'vault-ticket-1',
+    eventId: '5',
+    eventTitle: 'Beach Party Sunset',
+    eventDate: 'September 27, 2026',
+    eventTime: '6:00 PM',
+    eventLocation: 'Malibu Beach Club',
+    eventImage: 'https://images.unsplash.com/photo-1544551763-46a013bb70d5?w=800&h=500&fit=crop',
+    tierName: 'VIP Cabana',
+    tierPrice: 120,
+    quantity: 1,
+    totalPaid: 120,
+    purchasedAt: '2026-08-10T16:00:00.000Z',
+    keyCode: 'T3-BEACH26-5',
+    holderName: 'Guest User',
+    status: 'upcoming',
+    isNFT: true,
+    category: 'concert',
+    issuer: 'Pacific Social',
+    serialNumber: 'T3-000051',
+  },
+  {
+    id: 'vault-membership-1',
+    eventId: '',
+    eventTitle: 'Vouch Insider Club',
+    eventDate: 'Active membership',
+    eventTime: '',
+    eventLocation: 'Tick3t Community',
+    eventImage: 'https://images.unsplash.com/photo-1517457373958-b7bdd4587205?w=800&h=500&fit=crop',
+    tierName: 'Insider',
+    tierPrice: 0,
+    quantity: 1,
+    totalPaid: 0,
+    purchasedAt: '2026-01-12T10:00:00.000Z',
+    keyCode: 'MEM-INSIDER-26',
+    holderName: 'Guest User',
+    status: 'upcoming',
+    isNFT: true,
+    category: 'membership',
+    description: 'Priority access, member-only drops, and early event tickets.',
+    issuer: 'Tick3t Community',
+    expiresAt: 'December 31, 2026',
+    serialNumber: 'MEM-1042',
+  },
+  {
+    id: 'vault-course-1',
+    eventId: '',
+    eventTitle: 'Blockchain Fundamentals',
+    eventDate: 'Issued June 18, 2026',
+    eventTime: '',
+    eventLocation: 'Tick3t Academy',
+    eventImage: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&h=500&fit=crop',
+    tierName: 'Course Credential',
+    tierPrice: 0,
+    quantity: 1,
+    totalPaid: 0,
+    purchasedAt: '2026-06-18T10:00:00.000Z',
+    keyCode: 'CRD-BLOCK-2618',
+    holderName: 'Guest User',
+    status: 'past',
+    isNFT: true,
+    category: 'course',
+    description: 'Verified completion credential for Blockchain Fundamentals.',
+    issuer: 'Tick3t Academy',
+    serialNumber: 'CRD-7821',
+  },
+  {
+    id: 'vault-giftcard-1',
+    eventId: '',
+    eventTitle: 'Tick3t Gift Card',
+    eventDate: 'Balance available',
+    eventTime: '',
+    eventLocation: 'Use on any Tick3t event',
+    eventImage: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800&h=500&fit=crop',
+    tierName: '$50 Gift Card',
+    tierPrice: 50,
+    quantity: 1,
+    totalPaid: 50,
+    purchasedAt: '2026-07-04T10:00:00.000Z',
+    keyCode: 'GIFT-50-T3-26',
+    holderName: 'Guest User',
+    status: 'upcoming',
+    isNFT: true,
+    category: 'giftcard',
+    description: 'A $50 credit toward any ticket on Tick3t.',
+    issuer: 'Tick3t',
+    expiresAt: 'July 4, 2028',
+    serialNumber: 'GC-5026',
+  },
+  {
+    id: 'vault-badge-1',
+    eventId: '',
+    eventTitle: 'Early Adopter',
+    eventDate: 'Earned August 1, 2026',
+    eventTime: '',
+    eventLocation: 'Tick3t Community',
+    eventImage: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&h=500&fit=crop',
+    tierName: 'Attendance Badge',
+    tierPrice: 0,
+    quantity: 1,
+    totalPaid: 0,
+    purchasedAt: '2026-08-01T10:00:00.000Z',
+    keyCode: 'BADGE-EARLY-26',
+    holderName: 'Guest User',
+    status: 'past',
+    isNFT: true,
+    category: 'badge',
+    description: 'Recognized for being one of the first Tick3t community members.',
+    issuer: 'Tick3t Community',
+    serialNumber: 'BADGE-0098',
+  },
+  {
+    id: 'vault-username-1',
+    eventId: '',
+    eventTitle: '@tick3t_early',
+    eventDate: 'Registered username',
+    eventTime: '',
+    eventLocation: 'Tick3t Identity',
+    eventImage: 'https://images.unsplash.com/photo-1556761175-b413da4baf72?w=800&h=500&fit=crop',
+    tierName: 'Username',
+    tierPrice: 25,
+    quantity: 1,
+    totalPaid: 25,
+    purchasedAt: '2026-02-20T10:00:00.000Z',
+    keyCode: 'NAME-T3-EARLY',
+    holderName: 'Guest User',
+    status: 'upcoming',
+    isNFT: true,
+    category: 'username',
+    description: 'Your unique Tick3t identity, held in your Vault.',
+    issuer: 'Tick3t Identity',
+    serialNumber: 'NAME-1204',
+  },
+];
+
 // ── Context interface ─────────────────────────────────────────────────────────
 
 interface AppContextValue {
@@ -379,8 +529,9 @@ interface AppContextValue {
   getEventById: (id: string) => Event | undefined;
   getOrganizerEvents: (organizerName: string) => Event[];
   updateUser: (u: Partial<User>) => void;
-  addMarketplaceListing: (ticket: PurchasedTicket, resalePrice: number) => void;
+  addMarketplaceListing: (ticket: PurchasedTicket, resalePrice: number) => Promise<void>;
   cancelListing: (listingId: string) => void;
+  completeMarketplaceSale: (listingId: string) => Promise<number>;
   transferTicket: (ticketId: string) => Promise<void>;
   toggleFollowOrganizer: (organizerName: string) => void;
   // Notifications
@@ -393,6 +544,9 @@ interface AppContextValue {
   notifPrefs: NotifPrefs;
   setNotifPrefs: (prefs: Partial<NotifPrefs>) => void;
   setPendingDismissedIds: (ids: Set<string>) => void;
+  resaleBalance: number;
+  vaultBalanceHydrated: boolean;
+  withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -400,7 +554,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 // ── Provider ──────────────────────────────────────────────────────────────────
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
+  const [tickets, setTickets] = useState<PurchasedTicket[]>(INITIAL_VAULT_ITEMS);
   const [marketplace, setMarketplace] = useState<MarketplaceListing[]>(INITIAL_MARKETPLACE);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
   const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
@@ -414,6 +568,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   // IDs optimistically hidden during the undo window in NotificationCenter
   const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
+  const [resaleBalance, setResaleBalance] = useState(INITIAL_RESALE_BALANCE);
+  const [vaultBalanceHydrated, setVaultBalanceHydrated] = useState(false);
   const [user, setUser] = useState<User>({
     id: '1',
     name: 'Guest User',
@@ -424,8 +580,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Restore persisted state on mount
   useEffect(() => {
-    AsyncStorage.getItem(TICKETS_KEY).then(raw => {
-      if (raw) setTickets(JSON.parse(raw));
+    Promise.all([
+      AsyncStorage.getItem(TICKETS_KEY),
+      AsyncStorage.getItem(VAULT_SEED_MIGRATION_KEY),
+    ]).then(async ([raw, migrationFlag]) => {
+      try {
+        const stored: PurchasedTicket[] | null = raw === null ? null : JSON.parse(raw);
+        const hydration = prepareVaultHydration(stored, INITIAL_VAULT_ITEMS, migrationFlag === 'complete');
+        setTickets(hydration.items);
+        if (hydration.shouldPersist) {
+          await AsyncStorage.multiSet([
+            [TICKETS_KEY, JSON.stringify(hydration.items)],
+            [VAULT_SEED_MIGRATION_KEY, 'complete'],
+          ]);
+        }
+      } catch { /* ignore corrupt data */ }
     });
     AsyncStorage.getItem(USER_KEY).then(raw => {
       if (raw) setUser(JSON.parse(raw));
@@ -486,6 +655,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.getItem(NOTIF_PREFS_KEY).then(raw => {
       setNotifPrefsState(restoreNotifPrefs(raw));
     });
+    AsyncStorage.getItem(RESALE_BALANCE_KEY).then(raw => {
+      if (raw !== null) {
+        const storedBalance = Number(raw);
+        if (Number.isFinite(storedBalance) && storedBalance >= 0) setResaleBalance(storedBalance);
+      }
+    }).finally(() => setVaultBalanceHydrated(true));
   }, []);
 
   // Helper: persist marketplace + listedIds together
@@ -513,6 +688,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       holderName: user.name,
       status: 'upcoming',
       isNFT: true,
+        category: 'concert',
     };
     const updated = [...tickets, ticket];
     setTickets(updated);
@@ -521,6 +697,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [tickets, user]);
 
   const purchaseMarketplaceTicket = useCallback(async (listing: MarketplaceListing): Promise<PurchasedTicket> => {
+    if (listing.ticketId) throw new Error('You cannot purchase your own listing.');
+    const vaultCategory = normalizeVaultCategory(listing.vaultCategory);
     const ticket: PurchasedTicket = {
       id: Date.now().toString(),
       eventId: listing.eventId,
@@ -534,26 +712,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       quantity: listing.quantity,
       totalPaid: listing.resalePrice * listing.quantity,
       purchasedAt: new Date().toISOString(),
-      keyCode: `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${listing.eventId}`,
+      keyCode: listing.vaultAsset?.keyCode ?? `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${listing.eventId}`,
       holderName: user?.name ?? 'Guest',
       status: 'upcoming',
-      isNFT: true,
+      isNFT: listing.vaultAsset?.isNFT ?? true,
+      category: vaultCategory,
+      description: listing.vaultAsset?.description,
+      issuer: listing.vaultAsset?.issuer,
+      expiresAt: listing.vaultAsset?.expiresAt,
+      serialNumber: listing.vaultAsset?.serialNumber,
     };
     const updatedTickets = [...tickets, ticket];
-    setTickets(updatedTickets);
     await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updatedTickets));
 
     // Remove listing, update listedIds if it was a user listing
     const updatedMarket = marketplace.filter(l => l.id !== listing.id);
     const updatedIds = new Set(listedTicketIds);
     if (listing.ticketId) updatedIds.delete(listing.ticketId);
+    await persistMarketplace(updatedMarket, updatedIds);
+
+    setTickets(updatedTickets);
     setMarketplace(updatedMarket);
     setListedTicketIds(updatedIds);
-    await persistMarketplace(updatedMarket, updatedIds);
     return ticket;
   }, [tickets, user, marketplace, listedTicketIds, persistMarketplace]);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
+    if (!canResellVaultCategory(ticket.category)) {
+      throw new Error('This Vault item cannot be listed for resale.');
+    }
     // Resolve category from events
     const event = MOCK_EVENTS.find(e => e.id === ticket.eventId);
     const listing: MarketplaceListing = {
@@ -563,7 +750,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       eventDate: ticket.eventDate,
       eventLocation: ticket.eventLocation,
       eventImage: ticket.eventImage,
-      eventCategory: (event?.category as EventCategory) ?? 'Music Festival',
+      eventCategory: normalizeVaultCategory(ticket.category) === 'username'
+        ? 'Username'
+        : (event?.category as EventCategory) ?? 'Music Festival',
       tierName: ticket.tierName,
       originalPrice: ticket.tierPrice,
       resalePrice,
@@ -572,6 +761,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       quantity: ticket.quantity,
       listed: 'Just now',
       ticketId: ticket.id,
+      vaultCategory: normalizeVaultCategory(ticket.category),
+      vaultAsset: {
+        description: ticket.description,
+        issuer: ticket.issuer,
+        expiresAt: ticket.expiresAt,
+        serialNumber: ticket.serialNumber,
+        isNFT: ticket.isNFT,
+        keyCode: ticket.keyCode,
+      },
     };
     const updatedMarket = [listing, ...marketplace];
     const updatedIds = new Set([...listedTicketIds, ticket.id]);
@@ -590,7 +788,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await persistMarketplace(updatedMarket, updatedIds);
   }, [marketplace, listedTicketIds, persistMarketplace]);
 
+  const completeMarketplaceSale = useCallback(async (listingId: string) => {
+    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
+    const listing = marketplace.find(item => item.id === listingId);
+    if (!listing?.ticketId) throw new Error('Only your own active listing can be completed.');
+    const proceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
+    const nextTickets = tickets.filter(item => item.id !== listing.ticketId);
+    const nextMarketplace = marketplace.filter(item => item.id !== listingId);
+    const nextListedIds = new Set(listedTicketIds);
+    nextListedIds.delete(listing.ticketId);
+    const nextBalance = Math.round((resaleBalance + proceeds) * 100) / 100;
+    await AsyncStorage.multiSet([
+      [TICKETS_KEY, JSON.stringify(nextTickets)],
+      [MARKETPLACE_KEY, JSON.stringify(nextMarketplace)],
+      [LISTED_IDS_KEY, JSON.stringify([...nextListedIds])],
+      [RESALE_BALANCE_KEY, String(nextBalance)],
+    ]);
+    setTickets(nextTickets);
+    setMarketplace(nextMarketplace);
+    setListedTicketIds(nextListedIds);
+    setResaleBalance(nextBalance);
+    return proceeds;
+  }, [vaultBalanceHydrated, marketplace, tickets, listedTicketIds, resaleBalance]);
+
   const transferTicket = useCallback(async (ticketId: string) => {
+    const ticket = tickets.find(item => item.id === ticketId);
+    if (!ticket || normalizeVaultCategory(ticket.category) !== 'concert') {
+      throw new Error('Only event tickets can be transferred.');
+    }
     // Remove ticket from vault; if listed, also remove that listing
     const listing = marketplace.find(l => l.ticketId === ticketId);
     const updatedTickets = tickets.filter(t => t.id !== ticketId);
@@ -719,6 +944,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
+    const normalizedDetails = payoutDetails.trim();
+    if (!normalizedDetails) throw new Error('Payout details are required.');
+    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
+
+    const nextBalance = calculateBalanceAfterWithdrawal(resaleBalance, amount);
+    await AsyncStorage.setItem(RESALE_BALANCE_KEY, String(nextBalance));
+    setResaleBalance(nextBalance);
+  }, [resaleBalance, vaultBalanceHydrated]);
+
   const toggleFollowOrganizer = useCallback((organizerName: string) => {
     setFollowedOrganizers(prev => {
       const next = new Set(prev);
@@ -746,8 +981,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist, joinPool,
       getWaitlistCount, getPoolData,
       purchaseTicket, purchaseMarketplaceTicket, getTicketById, getEventById, getOrganizerEvents,
-      updateUser, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
+      updateUser, addMarketplaceListing, cancelListing, completeMarketplaceSale, transferTicket, toggleFollowOrganizer,
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
+      resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
     }}>
       {children}
     </AppContext.Provider>

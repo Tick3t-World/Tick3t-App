@@ -36,6 +36,14 @@ export interface Event {
   featured?: boolean;
 }
 
+export type VaultItemCategory =
+  | 'concert'
+  | 'membership'
+  | 'course'
+  | 'giftcard'
+  | 'badge'
+  | 'username';
+
 export interface PurchasedTicket {
   id: string;
   eventId: string;
@@ -53,6 +61,11 @@ export interface PurchasedTicket {
   holderName: string;
   status: 'upcoming' | 'past' | 'cancelled';
   isNFT: boolean;
+  category?: VaultItemCategory;
+  description?: string;
+  issuer?: string;
+  expiresAt?: string;
+  serialNumber?: string;
 }
 
 export interface MarketplaceListing {
@@ -70,6 +83,9 @@ export interface MarketplaceListing {
   sellerVerified: boolean;
   quantity: number;
   listed: string;
+  ticketId?: string;
+  vaultCategory?: VaultItemCategory;
+  vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;
 }
 
 export interface User {

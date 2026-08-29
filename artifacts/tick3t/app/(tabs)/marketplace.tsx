@@ -11,7 +11,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useApp } from '@/context/AppContext';
 import { MarketplaceListing } from '@/context/AppContext';
 
-const CATEGORIES = ['All', 'Music Festival', 'Art & Culture', 'Tech & Networking', 'Gaming', 'Fashion'];
+const CATEGORIES = ['All', 'Music Festival', 'Art & Culture', 'Tech & Networking', 'Gaming', 'Fashion', 'Username'];
 const PRICE_RANGES = [
   { label: 'Any price', value: 'all' },
   { label: 'Under $100', value: 'under100' },
@@ -27,7 +27,7 @@ const SORT_OPTIONS = [
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
-  const { marketplace, purchaseMarketplaceTicket } = useApp();
+  const { marketplace, purchaseMarketplaceTicket, completeMarketplaceSale } = useApp();
   const router = useRouter();
 
   // Filters
@@ -120,7 +120,22 @@ export default function MarketplaceScreen() {
     action();
   };
 
-  const handleBuy = (listing: MarketplaceListing) => requireAuth(() => setBuyTarget(listing));
+  const handleBuy = (listing: MarketplaceListing) => {
+    if (listing.ticketId) {
+      Alert.alert('Your listing', 'Manage or cancel this listing from your Vault.');
+      return;
+    }
+    requireAuth(() => setBuyTarget(listing));
+  };
+
+  const handleDemoSale = async (listing: MarketplaceListing) => {
+    try {
+      const proceeds = await completeMarketplaceSale(listing.id);
+      Alert.alert('Demo sale completed', `$${proceeds.toFixed(2)} in net proceeds was added to your Vault balance.`);
+    } catch (error) {
+      Alert.alert('Sale unavailable', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
 
   const closeBuyModal = () => { setBuyTarget(null); setBuyDone(false); };
 
@@ -294,21 +309,31 @@ export default function MarketplaceScreen() {
                         {premium && <Text style={{ color: '#F59E0B' }}> +{premiumPct}%</Text>}
                       </Text>
                     </View>
-                    <View style={styles.actionButtons}>
+                    {listing.ticketId ? (
                       <Pressable
-                        style={[styles.offerBtn, { borderColor: C.border, backgroundColor: C.surface }]}
-                        onPress={() => handleOffer(listing)}
+                        style={[styles.yourListingPill, { backgroundColor: '#F59E0B18', borderColor: '#F59E0B55' }]}
+                        onPress={() => handleDemoSale(listing)}
                       >
-                        <Ionicons name="chatbubble-outline" size={13} color={C.textSecondary} />
-                        <Text style={[styles.offerBtnText, { color: C.textSecondary }]}>Offer</Text>
+                        <Ionicons name="person-circle-outline" size={14} color="#F59E0B" />
+                        <Text style={styles.yourListingText}>Simulate Sale</Text>
                       </Pressable>
-                      <Pressable
-                        style={[styles.buyBtn, { backgroundColor: C.primary }]}
-                        onPress={() => handleBuy(listing)}
-                      >
-                        <Text style={styles.buyBtnText}>Buy Now</Text>
-                      </Pressable>
-                    </View>
+                    ) : (
+                      <View style={styles.actionButtons}>
+                        <Pressable
+                          style={[styles.offerBtn, { borderColor: C.border, backgroundColor: C.surface }]}
+                          onPress={() => handleOffer(listing)}
+                        >
+                          <Ionicons name="chatbubble-outline" size={13} color={C.textSecondary} />
+                          <Text style={[styles.offerBtnText, { color: C.textSecondary }]}>Offer</Text>
+                        </Pressable>
+                        <Pressable
+                          style={[styles.buyBtn, { backgroundColor: C.primary }]}
+                          onPress={() => handleBuy(listing)}
+                        >
+                          <Text style={styles.buyBtnText}>Buy Now</Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
                 </View>
               </View>
@@ -673,6 +698,8 @@ const styles = StyleSheet.create({
   offerBtnText: { fontSize: 13, fontWeight: '600' },
   buyBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
   buyBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  yourListingPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 20, paddingHorizontal: 11, paddingVertical: 8 },
+  yourListingText: { color: '#F59E0B', fontSize: 12, fontWeight: '800' },
 
   // Modals
   modalOverlay: { flex: 1, justifyContent: 'flex-end' },
