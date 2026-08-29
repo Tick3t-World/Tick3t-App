@@ -13,7 +13,6 @@ import { PurchasedTicket } from '@/types';
 import ListForResaleModal from '@/components/ListForResaleModal';
 import AuthPrompt from '@/components/AuthPrompt';
 
-type Filter = 'upcoming' | 'past';
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
 type VaultCategoryFilter = 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
 
@@ -612,7 +611,6 @@ export default function VaultScreen() {
   const router = useRouter();
 
   // All hooks before any early return
-  const [filter, setFilter] = useState<Filter>('upcoming');
   const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
   const [categoryFilter, setCategoryFilter] = useState<VaultCategoryFilter>('concert');
   const [search, setSearch] = useState('');
@@ -625,9 +623,6 @@ export default function VaultScreen() {
 
   const filtered = useMemo(() => {
     let list = tickets.filter(item => getVaultCategory(item) === categoryFilter);
-    if (categoryFilter === 'concert') {
-      list = list.filter(item => item.status === filter);
-    }
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(t =>
@@ -647,7 +642,7 @@ export default function VaultScreen() {
         default: return new Date(b.purchasedAt).getTime() - new Date(a.purchasedAt).getTime();
       }
     });
-  }, [tickets, filter, categoryFilter, search, sortBy]);
+  }, [tickets, categoryFilter, search, sortBy]);
 
   if (!isAuthenticated) {
     return (
@@ -853,30 +848,6 @@ export default function VaultScreen() {
         </View>
       )}
 
-      {/* Ticket lifecycle tabs stay scoped to ticket items */}
-      {categoryFilter === 'concert' && (
-        <>
-        <Text style={[styles.sectionEyebrow, { color: C.textMuted }]}>TICKET STATUS</Text>
-        <View style={[styles.filterRow, { backgroundColor: C.card, borderColor: C.border }]}>
-          {(['upcoming', 'past'] as Filter[]).map(f => (
-            <Pressable
-              key={f}
-              style={[styles.filterTab, filter === f && { borderBottomColor: C.primary, borderBottomWidth: 2 }]}
-              onPress={() => setFilter(f)}
-            >
-              <Text style={[styles.filterTabText, { color: filter === f ? C.primary : C.textMuted }]}>
-                {f === 'upcoming' ? '🎟 Upcoming' : '✓ Past'}
-                {'  '}
-                <Text style={[styles.filterCount, { color: filter === f ? C.primary : C.textMuted }]}>
-                  {ticketItems.filter(t => t.status === f).length}
-                </Text>
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        </>
-      )}
-
       {filtered.length === 0 ? (
         <View style={styles.empty}>
           <Ionicons name={search ? 'search-outline' : currentCategory.icon} size={60} color={C.textMuted} />
@@ -884,23 +855,21 @@ export default function VaultScreen() {
             {search
               ? `No results for "${search}"`
               : categoryFilter === 'concert'
-                ? filter === 'upcoming' ? 'No upcoming tickets' : 'No past events'
+                ? 'No tickets yet'
                 : `No ${currentCategory.label.toLowerCase()} yet`}
           </Text>
           <Text style={[styles.emptyText, { color: C.textMuted }]}>
             {search
               ? 'Try a different search term.'
               : categoryFilter === 'concert'
-                ? filter === 'upcoming'
-                  ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
-                  : 'Events you attend will show up here after the event date.'
+                ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
                 : `Your ${currentCategory.label.toLowerCase()} will appear here when they are issued.`}
           </Text>
           {search ? (
             <Pressable style={[styles.discoverBtn, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border }]} onPress={() => setSearch('')}>
               <Text style={[styles.discoverBtnText, { color: C.textSecondary }]}>Clear search</Text>
             </Pressable>
-          ) : categoryFilter === 'concert' && filter === 'upcoming' && (
+          ) : categoryFilter === 'concert' && (
             <Pressable
               style={[styles.discoverBtn, { backgroundColor: C.primary }]}
               onPress={() => router.push('/' as any)}
@@ -1058,7 +1027,6 @@ const styles = StyleSheet.create({
   categoryChipText: { fontSize: 12, fontWeight: '700' },
   categoryChipCount: { minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   categoryChipCountText: { fontSize: 10, fontWeight: '800' },
-  sectionEyebrow: { marginHorizontal: 20, marginBottom: 6, fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
   resaleView: { flex: 1 },
   resaleViewContent: { paddingHorizontal: 20, paddingBottom: 100 },
   resaleSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 12 },
@@ -1094,11 +1062,6 @@ const styles = StyleSheet.create({
   sortDropdown: { marginHorizontal: 20, borderRadius: 12, borderWidth: 1, marginBottom: 8, overflow: 'hidden' },
   sortOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
   sortOptionText: { fontSize: 14, fontWeight: '600' },
-
-  filterRow: { flexDirection: 'row', marginHorizontal: 20, borderRadius: 12, borderWidth: 1, overflow: 'hidden', marginBottom: 14 },
-  filterTab: { flex: 1, paddingVertical: 12, alignItems: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  filterTabText: { fontSize: 14, fontWeight: '700' },
-  filterCount: { fontSize: 13, fontWeight: '600' },
 
   list: { paddingHorizontal: 20, paddingBottom: 100 },
 
