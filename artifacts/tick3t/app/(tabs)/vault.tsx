@@ -7,18 +7,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { MarketplaceListing, useApp } from '@/context/AppContext';
 import { PurchasedTicket } from '@/types';
 import ListForResaleModal from '@/components/ListForResaleModal';
 import AuthPrompt from '@/components/AuthPrompt';
+import { calculateResaleProceeds } from '@/context/vaultUtils';
 
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
 type VaultCategoryFilter = 'all' | 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
-type StatusFilter = 'all' | 'upcoming' | 'past';
+type StatusFilter = 'all' | 'upcoming' | 'past' | 'cancelled';
 
 const VAULT_VIEW_KEY = 'tick3t.vault.activeView';
+const VAULT_PREFERENCES_KEY = 'tick3t.vault.preferences';
 
 const SORT_OPTIONS: { label: string; value: SortKey }[] = [
   { label: 'Newest', value: 'date-desc' },
@@ -39,6 +42,26 @@ const CATEGORY_OPTIONS: { label: string; shortLabel: string; value: VaultCategor
 ];
 
 const getVaultCategory = (item: PurchasedTicket): VaultCategoryFilter => item.category ?? 'concert';
+
+const getItemStatusLabel = (item: PurchasedTicket) => {
+  if (item.status === 'cancelled') return 'Cancelled';
+  if (item.status === 'past') return 'Attended';
+  return 'Upcoming';
+};
+
+const getItemStatusColor = (item: PurchasedTicket) => {
+  if (item.status === 'cancelled') return '#EF4444';
+  if (item.status === 'past') return '#64748B';
+  return '#38BDF8';
+};
+
+const isExpiringSoon = (item: PurchasedTicket) => {
+  if (!item.expiresAt) return false;
+  const expiry = Date.parse(item.expiresAt);
+  if (!Number.isFinite(expiry)) return false;
+  const daysUntilExpiry = (expiry - Date.now()) / (1000 * 60 * 60 * 24);
+  return daysUntilExpiry >= 0 && daysUntilExpiry <= 45;
+};
 
 // ── Transfer Modal ────────────────────────────────────────────────────────────
 
@@ -185,6 +208,8 @@ function VaultTicketCard({
   const { colors: C } = useTheme();
   const router = useRouter();
   const upcoming = ticket.status === 'upcoming';
+  const cancelled = ticket.status === 'cancelled';
+  const statusColor = getItemStatusColor(ticket);
 
   const handleCancelListing = () => {
     Alert.alert(
@@ -218,8 +243,8 @@ function VaultTicketCard({
           <Image source={{ uri: ticket.eventImage }} style={styles.image} />
           <View style={styles.imageOverlay} />
           <View style={styles.imageBadges}>
-            <View style={[styles.badge, { backgroundColor: upcoming ? C.primary + 'CC' : '#475569CC' }]}>
-              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : '✓ Attended'}</Text>
+            <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
+              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
             </View>
             {ticket.isNFT && (
               <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
@@ -264,11 +289,17 @@ function VaultTicketCard({
 
         <View style={styles.actionsRow}>
           <Pressable
-            style={[styles.viewBtn, { borderColor: C.border }]}
+            style={[
+              styles.viewBtn,
+              { borderColor: upcoming ? C.primary : C.border },
+              upcoming && { backgroundColor: C.primary },
+            ]}
             onPress={() => router.push(`/ticket/${ticket.id}`)}
           >
-            <Ionicons name="qr-code-outline" size={14} color={C.textSecondary} />
-            <Text style={[styles.viewBtnText, { color: C.textSecondary }]}>View Ticket</Text>
+            <Ionicons name="qr-code-outline" size={14} color={upcoming ? '#fff' : C.textSecondary} />
+            <Text style={[styles.viewBtnText, { color: upcoming ? '#fff' : C.textSecondary }]}>
+              {upcoming ? 'Open QR' : cancelled ? 'View details' : 'View Ticket'}
+            </Text>
           </Pressable>
 
           {upcoming && (
@@ -322,12 +353,14 @@ function VaultAssetCard({
   listedListingId,
   onListResale,
   onCancelListing,
+  onOpenDetails,
 }: {
   item: PurchasedTicket;
   isListed: boolean;
   listedListingId?: string;
   onListResale: (item: PurchasedTicket) => void;
   onCancelListing: (listingId: string) => void;
+  onOpenDetails: (item: PurchasedTicket) => void;
 }) {
   const { colors: C } = useTheme();
   const category = getVaultCategory(item);
@@ -357,6 +390,24 @@ function VaultAssetCard({
       </View>
 
       <View style={styles.assetBody}>
+        <View style={styles.assetStatusRow}>
+          <View style={[styles.assetStatusBadge, { backgroundColor: getItemStatusColor(item) + '20' }]}>
+            <View style={[styles.assetStatusDot, { backgroundColor: getItemStatusColor(item) }]} />
+            <Text style={[styles.assetStatusText, { color: getItemStatusColor(item) }]}>{getItemStatusLabel(item)}</Text>
+          </View>
+          {isListed && (
+            <View style={[styles.assetStatusBadge, { backgroundColor: '#F59E0B18' }]}>
+              <Ionicons name="pricetag-outline" size={11} color="#F59E0B" />
+              <Text style={[styles.assetStatusText, { color: '#F59E0B' }]}>Listed</Text>
+            </View>
+          )}
+          {isExpiringSoon(item) && (
+            <View style={[styles.assetStatusBadge, { backgroundColor: '#F59E0B18' }]}>
+              <Ionicons name="time-outline" size={11} color="#F59E0B" />
+              <Text style={[styles.assetStatusText, { color: '#F59E0B' }]}>Expiring soon</Text>
+            </View>
+          )}
+        </View>
         {!!item.description && (
           <Text style={[styles.assetDescription, { color: C.textSecondary }]}>{item.description}</Text>
         )}
@@ -384,11 +435,19 @@ function VaultAssetCard({
           </View>
         )}
 
-        {canResell && (
-          <View style={styles.resaleRow}>
-            {isListed ? (
+        <View style={styles.assetActions}>
+          <Pressable
+            style={[styles.assetDetailsBtn, canResell && styles.assetActionBtn, { borderColor: C.border, backgroundColor: C.surface }]}
+            onPress={() => onOpenDetails(item)}
+            testID={`view-asset-${item.id}`}
+          >
+            <Ionicons name="information-circle-outline" size={14} color={C.textSecondary} />
+            <Text style={[styles.viewBtnText, { color: C.textSecondary }]}>View details</Text>
+          </Pressable>
+          {canResell && (
+            isListed ? (
               <Pressable
-                style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
+                style={[styles.cancelListingBtn, styles.assetActionBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
                 onPress={() => listedListingId && onCancelListing(listedListingId)}
                 testID={`cancel-asset-listing-${item.id}`}
               >
@@ -397,18 +456,130 @@ function VaultAssetCard({
               </Pressable>
             ) : (
               <Pressable
-                style={[styles.resaleBtn, { backgroundColor: meta.color }]}
+                style={[styles.resaleBtn, styles.assetActionBtn, { backgroundColor: meta.color }]}
                 onPress={() => onListResale(item)}
                 testID={`resell-asset-${item.id}`}
               >
                 <Ionicons name="storefront-outline" size={14} color="#fff" />
                 <Text style={styles.resaleBtnText}>List Username for Resale</Text>
               </Pressable>
-            )}
-          </View>
-        )}
+            )
+          )}
+        </View>
       </View>
     </View>
+  );
+}
+
+function AssetDetailModal({
+  item,
+  onClose,
+  onCopy,
+  onShare,
+}: {
+  item: PurchasedTicket | null;
+  onClose: () => void;
+  onCopy: (value: string, label: string) => void;
+  onShare: (item: PurchasedTicket) => void;
+}) {
+  const { colors: C } = useTheme();
+
+  if (!item) return null;
+
+  const category = getVaultCategory(item);
+  const meta = CATEGORY_OPTIONS.find(option => option.value === category) ?? CATEGORY_OPTIONS[0];
+  const identifier = item.serialNumber ?? item.keyCode;
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} />
+      <View style={styles.sheetWrap}>
+        <View style={[styles.sheet, styles.assetDetailSheet, { backgroundColor: C.card }]}>
+          <View style={[styles.handle, { backgroundColor: C.border }]} />
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.assetDetailScroll}>
+            <View style={[styles.assetDetailHero, { backgroundColor: meta.color + '20', borderColor: meta.color + '55' }]}>
+              <View style={[styles.assetDetailIcon, { backgroundColor: meta.color }]}>
+                <Ionicons name={meta.icon} size={28} color="#fff" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.assetDetailCategory, { color: meta.color }]}>{meta.label.toUpperCase()}</Text>
+                <Text style={[styles.assetDetailTitle, { color: C.text }]}>{item.eventTitle}</Text>
+                <Text style={[styles.assetDetailIssuer, { color: C.textMuted }]}>Issued by {item.issuer ?? item.eventLocation}</Text>
+              </View>
+            </View>
+
+            <View style={styles.assetStatusRow}>
+              <View style={[styles.assetStatusBadge, { backgroundColor: getItemStatusColor(item) + '20' }]}>
+                <View style={[styles.assetStatusDot, { backgroundColor: getItemStatusColor(item) }]} />
+                <Text style={[styles.assetStatusText, { color: getItemStatusColor(item) }]}>{getItemStatusLabel(item)}</Text>
+              </View>
+              {item.isNFT && (
+                <View style={[styles.assetStatusBadge, { backgroundColor: '#6366F120' }]}>
+                  <Text style={[styles.assetStatusText, { color: '#818CF8' }]}>⬡ Verified NFT</Text>
+                </View>
+              )}
+              {isExpiringSoon(item) && (
+                <View style={[styles.assetStatusBadge, { backgroundColor: '#F59E0B18' }]}>
+                  <Ionicons name="time-outline" size={11} color="#F59E0B" />
+                  <Text style={[styles.assetStatusText, { color: '#F59E0B' }]}>Expiring soon</Text>
+                </View>
+              )}
+            </View>
+
+            {!!item.description && (
+              <Text style={[styles.assetDetailDescription, { color: C.textSecondary }]}>{item.description}</Text>
+            )}
+
+            <View style={[styles.assetDetailInfoCard, { backgroundColor: C.background, borderColor: C.border }]}>
+              {[
+                { label: 'TYPE', value: item.tierName },
+                { label: category === 'giftcard' ? 'BALANCE' : 'ISSUED', value: category === 'giftcard' ? `$${item.tierPrice}` : item.eventDate },
+                { label: 'OWNER', value: item.holderName },
+                ...(item.expiresAt ? [{ label: 'VALID UNTIL', value: item.expiresAt }] : []),
+              ].map((row, index) => (
+                <View key={row.label} style={[styles.assetDetailInfoRow, index > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
+                  <Text style={[styles.assetDetailInfoLabel, { color: C.textMuted }]}>{row.label}</Text>
+                  <Text style={[styles.assetDetailInfoValue, { color: C.text }]} numberOfLines={2}>{row.value}</Text>
+                </View>
+              ))}
+            </View>
+
+            <View style={[styles.assetKeyCard, { backgroundColor: C.background, borderColor: C.border }]}>
+              <Text style={[styles.assetDetailInfoLabel, { color: C.textMuted }]}>OWNERSHIP KEY</Text>
+              <Text style={[styles.assetKeyValue, { color: C.text }]} numberOfLines={1}>{item.keyCode}</Text>
+              <View style={styles.assetKeyActions}>
+                <Pressable
+                  style={[styles.assetKeyButton, { borderColor: C.border }]}
+                  onPress={() => onCopy(item.keyCode, 'Ownership key')}
+                  testID="copy-asset-key"
+                >
+                  <Ionicons name="copy-outline" size={14} color={C.textSecondary} />
+                  <Text style={[styles.assetKeyButtonText, { color: C.textSecondary }]}>Copy key</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.assetKeyButton, { borderColor: C.border }]}
+                  onPress={() => onCopy(identifier, 'Item ID')}
+                  testID="copy-asset-id"
+                >
+                  <Ionicons name="finger-print-outline" size={14} color={C.textSecondary} />
+                  <Text style={[styles.assetKeyButtonText, { color: C.textSecondary }]}>Copy ID</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.assetDetailActions}>
+              <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={onClose}>
+                <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Close</Text>
+              </Pressable>
+              <Pressable style={[styles.assetShareBtn, { backgroundColor: meta.color }]} onPress={() => onShare(item)}>
+                <Ionicons name="share-social-outline" size={16} color="#fff" />
+                <Text style={styles.assetShareBtnText}>Share item</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -571,6 +742,7 @@ function ResaleListingCard({
   onCancel: (listingId: string) => void;
 }) {
   const { colors: C } = useTheme();
+  const netProceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
 
   return (
     <View style={[styles.resaleListingCard, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -583,12 +755,19 @@ function ResaleListingCard({
               {listing.eventCategory} · {listing.tierName}
             </Text>
           </View>
-          <Text style={[styles.resaleListingPrice, { color: '#F59E0B' }]}>${listing.resalePrice}</Text>
+          <View style={styles.resalePriceBlock}>
+            <Text style={[styles.resaleListingPrice, { color: '#F59E0B' }]}>${listing.resalePrice}</Text>
+            <Text style={[styles.resaleOriginalPrice, { color: C.textMuted }]}>Paid ${listing.originalPrice}</Text>
+          </View>
+        </View>
+        <View style={[styles.resaleNetRow, { borderTopColor: C.border }]}>
+          <Text style={[styles.resaleNetLabel, { color: C.textMuted }]}>Estimated after 5% fee</Text>
+          <Text style={[styles.resaleNetValue, { color: '#22C55E' }]}>${netProceeds.toFixed(2)} net</Text>
         </View>
         <View style={styles.resaleListingBottom}>
           <View style={[styles.listedStatus, { backgroundColor: '#F59E0B18' }]}>
             <View style={styles.listedDot} />
-            <Text style={styles.listedStatusText}>Live listing</Text>
+            <Text style={styles.listedStatusText}>Live · {listing.listed}</Text>
           </View>
           <Pressable
             style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
@@ -622,18 +801,48 @@ export default function VaultScreen() {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('date-desc');
   const [showFilters, setShowFilters] = useState(false);
+  const [preferencesHydrated, setPreferencesHydrated] = useState(false);
   const [modalTicket, setModalTicket] = useState<PurchasedTicket | null>(null);
   const [transferTicketItem, setTransferTicketItem] = useState<PurchasedTicket | null>(null);
+  const [assetDetailItem, setAssetDetailItem] = useState<PurchasedTicket | null>(null);
   const [withdrawVisible, setWithdrawVisible] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
-    AsyncStorage.getItem(VAULT_VIEW_KEY)
-      .then(value => {
-        if (value === 'vault' || value === 'resale') setViewMode(value);
+    Promise.all([
+      AsyncStorage.getItem(VAULT_VIEW_KEY),
+      AsyncStorage.getItem(VAULT_PREFERENCES_KEY),
+    ])
+      .then(([savedView, savedPreferences]) => {
+        if (savedView === 'vault' || savedView === 'resale') setViewMode(savedView);
+        if (savedPreferences) {
+          const parsed = JSON.parse(savedPreferences) as Partial<{
+            categoryFilter: VaultCategoryFilter;
+            statusFilter: StatusFilter;
+            search: string;
+            sortBy: SortKey;
+          }>;
+          if (CATEGORY_OPTIONS.some(option => option.value === parsed.categoryFilter)) {
+            setCategoryFilter(parsed.categoryFilter!);
+          }
+          if (['all', 'upcoming', 'past', 'cancelled'].includes(parsed.statusFilter ?? '')) {
+            setStatusFilter(parsed.statusFilter!);
+          }
+          if (typeof parsed.search === 'string') setSearch(parsed.search);
+          if (SORT_OPTIONS.some(option => option.value === parsed.sortBy)) setSortBy(parsed.sortBy!);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setPreferencesHydrated(true));
   }, []);
+
+  useEffect(() => {
+    if (!preferencesHydrated) return;
+    AsyncStorage.setItem(
+      VAULT_PREFERENCES_KEY,
+      JSON.stringify({ categoryFilter, statusFilter, search, sortBy }),
+    ).catch(() => undefined);
+  }, [categoryFilter, preferencesHydrated, search, sortBy, statusFilter]);
 
   const selectView = (next: 'vault' | 'resale') => {
     setViewMode(next);
@@ -722,6 +931,19 @@ export default function VaultScreen() {
   const handleTransferConfirm = async (ticketId: string, recipient: string) => {
     await transferTicket(ticketId);
     showSuccess(`Ticket transferred to ${recipient}.`);
+  };
+
+  const handleCopyAssetValue = async (value: string, label: string) => {
+    await Clipboard.setStringAsync(value);
+    setAssetDetailItem(null);
+    showSuccess(`${label} copied to your clipboard.`);
+  };
+
+  const handleShareAsset = async (item: PurchasedTicket) => {
+    await Share.share({
+      title: item.eventTitle,
+      message: `${item.eventTitle}\n${item.tierName}\nIssued by ${item.issuer ?? item.eventLocation}\nID: ${item.serialNumber ?? item.keyCode}\n\nVerified in my Tick3t Vault.`,
+    });
   };
 
   const getListingId = (ticketId: string) =>
@@ -870,6 +1092,7 @@ export default function VaultScreen() {
                   { value: 'all' as const, label: 'All' },
                   { value: 'upcoming' as const, label: 'Upcoming' },
                   { value: 'past' as const, label: 'Attended' },
+                  { value: 'cancelled' as const, label: 'Cancelled' },
                 ]).map(option => {
                   const active = statusFilter === option.value;
                   return (
@@ -920,6 +1143,12 @@ export default function VaultScreen() {
           <Text style={[styles.emptyTitle, { color: C.text }]}>
             {search
               ? `No results for "${search}"`
+              : statusFilter === 'upcoming'
+                ? 'No upcoming items'
+                : statusFilter === 'past'
+                  ? 'No attended items'
+                  : statusFilter === 'cancelled'
+                    ? 'No cancelled items'
               : categoryFilter === 'all'
                 ? 'Your vault is empty'
                 : categoryFilter === 'concert'
@@ -929,6 +1158,12 @@ export default function VaultScreen() {
           <Text style={[styles.emptyText, { color: C.textMuted }]}>
             {search
               ? 'Try a different search term.'
+              : statusFilter === 'upcoming'
+                ? 'Your next tickets, active memberships, and usable keys will appear here.'
+                : statusFilter === 'past'
+                  ? 'Completed events, earned credentials, and attendance badges will appear here.'
+                  : statusFilter === 'cancelled'
+                    ? 'Cancelled tickets remain visible here for your records.'
               : categoryFilter === 'all'
                 ? 'Your tickets, passes, credentials, and digital assets will appear here.'
                 : categoryFilter === 'concert'
@@ -970,6 +1205,7 @@ export default function VaultScreen() {
                 listedListingId={getListingId(item.id)}
                 onListResale={setModalTicket}
                 onCancelListing={handleCancelListing}
+                onOpenDetails={setAssetDetailItem}
               />
             )
           )}
@@ -1079,6 +1315,13 @@ export default function VaultScreen() {
           showSuccess(`Withdrawal of $${amount.toFixed(2)} requested.`);
         }}
       />
+
+      <AssetDetailModal
+        item={assetDetailItem}
+        onClose={() => setAssetDetailItem(null)}
+        onCopy={handleCopyAssetValue}
+        onShare={handleShareAsset}
+      />
     </SafeAreaView>
   );
 }
@@ -1126,7 +1369,12 @@ const styles = StyleSheet.create({
   resaleListingTop: { flexDirection: 'row', gap: 8 },
   resaleListingTitle: { fontSize: 15, lineHeight: 19, fontWeight: '800' },
   resaleListingMeta: { fontSize: 11, marginTop: 4 },
+  resalePriceBlock: { alignItems: 'flex-end' },
   resaleListingPrice: { fontSize: 17, fontWeight: '900' },
+  resaleOriginalPrice: { fontSize: 9, marginTop: 2 },
+  resaleNetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, marginTop: 10, paddingTop: 9, gap: 8 },
+  resaleNetLabel: { fontSize: 9, fontWeight: '600' },
+  resaleNetValue: { fontSize: 11, fontWeight: '900' },
   resaleListingBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12 },
   listedStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5 },
   listedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#F59E0B' },
@@ -1207,11 +1455,18 @@ const styles = StyleSheet.create({
   assetNftBadge: { alignSelf: 'flex-start', backgroundColor: 'rgba(5,12,24,0.45)', borderRadius: 14, paddingHorizontal: 8, paddingVertical: 5 },
   assetNftText: { color: '#fff', fontSize: 9, fontWeight: '800' },
   assetBody: { padding: 15, gap: 13 },
+  assetStatusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  assetStatusBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 5 },
+  assetStatusDot: { width: 6, height: 6, borderRadius: 3 },
+  assetStatusText: { fontSize: 10, fontWeight: '800' },
   assetDescription: { fontSize: 13, lineHeight: 19 },
   assetDetails: { flexDirection: 'row', gap: 8 },
   assetDetail: { flex: 1, minWidth: 0 },
   assetMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: 1, paddingTop: 11 },
   assetMetaText: { fontSize: 11, fontWeight: '600' },
+  assetActions: { flexDirection: 'row', gap: 8 },
+  assetActionBtn: { flex: 1 },
+  assetDetailsBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11 },
 
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40, paddingBottom: 60, gap: 12 },
   emptyTitle: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
@@ -1224,6 +1479,26 @@ const styles = StyleSheet.create({
   sheetWrap: { position: 'absolute', bottom: 0, left: 0, right: 0 },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40 },
   handle: { width: 36, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  assetDetailSheet: { maxHeight: '88%' },
+  assetDetailScroll: { paddingBottom: 4 },
+  assetDetailHero: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 12 },
+  assetDetailIcon: { width: 50, height: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  assetDetailCategory: { fontSize: 9, fontWeight: '900', letterSpacing: 1.1, marginBottom: 3 },
+  assetDetailTitle: { fontSize: 19, lineHeight: 23, fontWeight: '900', marginBottom: 3 },
+  assetDetailIssuer: { fontSize: 11, fontWeight: '600' },
+  assetDetailDescription: { fontSize: 13, lineHeight: 19, marginVertical: 14 },
+  assetDetailInfoCard: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, marginTop: 14 },
+  assetDetailInfoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingVertical: 11 },
+  assetDetailInfoLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 1 },
+  assetDetailInfoValue: { flex: 1, textAlign: 'right', fontSize: 13, fontWeight: '700' },
+  assetKeyCard: { borderWidth: 1, borderRadius: 14, padding: 14, marginTop: 12 },
+  assetKeyValue: { fontFamily: 'monospace', fontSize: 13, letterSpacing: 1.2, marginTop: 7, marginBottom: 12 },
+  assetKeyActions: { flexDirection: 'row', gap: 8 },
+  assetKeyButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingVertical: 10 },
+  assetKeyButtonText: { fontSize: 11, fontWeight: '800' },
+  assetDetailActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  assetShareBtn: { flex: 1.4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 12, paddingVertical: 14 },
+  assetShareBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
 
   modalTitle: { fontSize: 20, fontWeight: '800', marginBottom: 6, letterSpacing: -0.3 },
   modalSub: { fontSize: 13, lineHeight: 19, marginBottom: 18 },

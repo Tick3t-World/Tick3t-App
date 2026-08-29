@@ -32,6 +32,8 @@ export default function TicketDetailScreen() {
   }
 
   const upcoming = ticket.status === 'upcoming';
+  const cancelled = ticket.status === 'cancelled';
+  const statusColor = cancelled ? '#EF4444' : upcoming ? C.primary : '#64748B';
 
   const qrData = JSON.stringify({
     keyCode: ticket.keyCode,
@@ -101,8 +103,8 @@ export default function TicketDetailScreen() {
             <View style={styles.imageOverlay} />
             <View style={styles.imageContent}>
               <View style={styles.imageBadges}>
-                <View style={[styles.badge, { backgroundColor: upcoming ? C.primary + 'CC' : '#475569CC' }]}>
-                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : '✓ Attended'}</Text>
+                <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
+                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
                 </View>
                 {ticket.isNFT && (
                   <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
@@ -157,7 +159,7 @@ export default function TicketDetailScreen() {
               { label: 'QUANTITY', value: `×${ticket.quantity}` },
               { label: 'TOTAL PAID', value: `$${ticket.totalPaid}` },
               { label: 'PURCHASED', value: formatPurchaseDate(ticket.purchasedAt) },
-              { label: 'STATUS', value: upcoming ? 'Active' : 'Used' },
+               { label: 'STATUS', value: cancelled ? 'Cancelled' : upcoming ? 'Active' : 'Used' },
             ].map((row, i) => (
               <View key={i} style={[styles.detailRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
                 <Text style={[styles.detailLabel, { color: C.textMuted }]}>{row.label}</Text>
