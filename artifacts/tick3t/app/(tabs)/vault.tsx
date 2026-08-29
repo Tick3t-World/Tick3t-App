@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View, Text, StyleSheet, Pressable, Image, FlatList, Alert,
   Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Share,
@@ -6,15 +6,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
-import { useApp } from '@/context/AppContext';
+import { MarketplaceListing, useApp } from '@/context/AppContext';
 import { PurchasedTicket } from '@/types';
 import ListForResaleModal from '@/components/ListForResaleModal';
 import AuthPrompt from '@/components/AuthPrompt';
 
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
-type VaultCategoryFilter = 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
+type VaultCategoryFilter = 'all' | 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
+type StatusFilter = 'all' | 'upcoming' | 'past';
+
+const VAULT_VIEW_KEY = 'tick3t.vault.activeView';
 
 const SORT_OPTIONS: { label: string; value: SortKey }[] = [
   { label: 'Newest', value: 'date-desc' },
@@ -25,6 +29,7 @@ const SORT_OPTIONS: { label: string; value: SortKey }[] = [
 ];
 
 const CATEGORY_OPTIONS: { label: string; shortLabel: string; value: VaultCategoryFilter; icon: React.ComponentProps<typeof Ionicons>['name']; color: string }[] = [
+  { label: 'All items', shortLabel: 'All', value: 'all', icon: 'sparkles-outline', color: '#818CF8' },
   { label: 'Tickets', shortLabel: 'Tickets', value: 'concert', icon: 'ticket-outline', color: '#38BDF8' },
   { label: 'Memberships', shortLabel: 'Memberships', value: 'membership', icon: 'people-outline', color: '#A78BFA' },
   { label: 'Credentials', shortLabel: 'Credentials', value: 'course', icon: 'school-outline', color: '#22C55E' },
@@ -562,7 +567,7 @@ function ResaleListingCard({
   listing,
   onCancel,
 }: {
-  listing: import('@/context/AppContext').MarketplaceListing;
+  listing: MarketplaceListing;
   onCancel: (listingId: string) => void;
 }) {
   const { colors: C } = useTheme();
@@ -612,17 +617,35 @@ export default function VaultScreen() {
 
   // All hooks before any early return
   const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
-  const [categoryFilter, setCategoryFilter] = useState<VaultCategoryFilter>('concert');
+  const [categoryFilter, setCategoryFilter] = useState<VaultCategoryFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('date-desc');
-  const [showSort, setShowSort] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [modalTicket, setModalTicket] = useState<PurchasedTicket | null>(null);
   const [transferTicketItem, setTransferTicketItem] = useState<PurchasedTicket | null>(null);
   const [withdrawVisible, setWithdrawVisible] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
+  useEffect(() => {
+    AsyncStorage.getItem(VAULT_VIEW_KEY)
+      .then(value => {
+        if (value === 'vault' || value === 'resale') setViewMode(value);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const selectView = (next: 'vault' | 'resale') => {
+    setViewMode(next);
+    setShowFilters(false);
+    AsyncStorage.setItem(VAULT_VIEW_KEY, next).catch(() => undefined);
+  };
+
   const filtered = useMemo(() => {
-    let list = tickets.filter(item => getVaultCategory(item) === categoryFilter);
+    let list = tickets.filter(item =>
+      (categoryFilter === 'all' || getVaultCategory(item) === categoryFilter) &&
+      (statusFilter === 'all' || item.status === statusFilter)
+    );
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(t =>
@@ -642,7 +665,7 @@ export default function VaultScreen() {
         default: return new Date(b.purchasedAt).getTime() - new Date(a.purchasedAt).getTime();
       }
     });
-  }, [tickets, categoryFilter, search, sortBy]);
+  }, [tickets, categoryFilter, statusFilter, search, sortBy]);
 
   if (!isAuthenticated) {
     return (
@@ -665,12 +688,15 @@ export default function VaultScreen() {
   const ticketItems = tickets.filter(item => getVaultCategory(item) === 'concert');
   const resaleListings = marketplace.filter(listing => Boolean(listing.ticketId));
   const activeListings = resaleListings.length;
-  const currentSortLabel = SORT_OPTIONS.find(o => o.value === sortBy)?.label ?? 'Newest';
   const currentCategory = CATEGORY_OPTIONS.find(option => option.value === categoryFilter) ?? CATEGORY_OPTIONS[0];
+  const activeFilterCount =
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (sortBy !== 'date-desc' ? 1 : 0);
   const categoryCounts = CATEGORY_OPTIONS.reduce<Record<VaultCategoryFilter, number>>((counts, option) => {
     counts[option.value] = tickets.filter(item => getVaultCategory(item) === option.value).length;
     return counts;
-  }, { concert: 0, membership: 0, course: 0, giftcard: 0, badge: 0, username: 0 });
+  }, { all: tickets.length, concert: 0, membership: 0, course: 0, giftcard: 0, badge: 0, username: 0 });
 
   const showSuccess = (msg: string) => {
     setSuccessMsg(msg);
@@ -726,7 +752,7 @@ export default function VaultScreen() {
             <Pressable
               key={tab.value}
               style={[styles.primaryTab, active && { backgroundColor: C.primary + '18' }]}
-              onPress={() => { setViewMode(tab.value); setShowSort(false); }}
+              onPress={() => selectView(tab.value)}
               testID={`vault-view-${tab.value}`}
             >
               <Ionicons name={tab.icon} size={17} color={active ? C.primary : C.textMuted} />
@@ -743,10 +769,10 @@ export default function VaultScreen() {
       {tickets.length > 0 && (
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
           {[
-            { icon: 'ticket-outline' as const, label: 'Upcoming', value: String(ticketItems.filter(t => t.status === 'upcoming').length), color: C.primary },
-            { icon: 'checkmark-circle-outline' as const, label: 'Attended', value: String(ticketItems.filter(t => t.status === 'past').length), color: '#22c55e' },
-            { icon: 'storefront-outline' as const, label: 'Listed', value: String(activeListings), color: '#F59E0B' },
+            { icon: 'archive-outline' as const, label: 'Items', value: String(tickets.length), color: '#818CF8' },
             { icon: 'cash-outline' as const, label: 'Earned', value: `$${resaleBalance.toFixed(2)}`, color: '#22C55E' },
+            { icon: 'time-outline' as const, label: 'Pending', value: '$0', color: '#F59E0B' },
+            { icon: 'pricetag-outline' as const, label: 'Listed', value: String(activeListings), color: '#38BDF8' },
           ].map((s, i) => (
             <View
               key={i}
@@ -762,34 +788,6 @@ export default function VaultScreen() {
 
       {viewMode === 'vault' ? (
         <>
-      {/* Vault categories */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.categoryScroll}
-      >
-        {CATEGORY_OPTIONS.map(option => {
-          const active = categoryFilter === option.value;
-          return (
-            <Pressable
-              key={option.value}
-              style={[
-                styles.categoryChip,
-                { backgroundColor: active ? option.color + '22' : C.card, borderColor: active ? option.color : C.border },
-              ]}
-              onPress={() => { setCategoryFilter(option.value); setSearch(''); setShowSort(false); }}
-              testID={`vault-category-${option.value}`}
-            >
-              <Ionicons name={option.icon} size={14} color={active ? option.color : C.textMuted} />
-              <Text style={[styles.categoryChipText, { color: active ? option.color : C.textSecondary }]}>{option.shortLabel}</Text>
-              <View style={[styles.categoryChipCount, { backgroundColor: active ? option.color : C.surface }]}>
-                <Text style={[styles.categoryChipCountText, { color: active ? '#fff' : C.textMuted }]}>{categoryCounts[option.value]}</Text>
-              </View>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
       {/* Success / info banner */}
       {successMsg ? (
         <View style={[styles.successBanner, { backgroundColor: C.primary + '20', borderColor: C.primary + '50' }]}>
@@ -802,49 +800,117 @@ export default function VaultScreen() {
         </View>
       )}
 
-      {/* Search + Sort row */}
+      {/* Consolidated Vault toolbar */}
       {tickets.length > 0 && (
-        <View style={styles.searchSortRow}>
-          <View style={[styles.searchWrap, { backgroundColor: C.card, borderColor: C.border }]}>
-            <Ionicons name="search-outline" size={15} color={C.textMuted} />
-            <TextInput
-              style={[styles.searchInput, { color: C.text }]}
-              placeholder="Search your vault…"
-              placeholderTextColor={C.textMuted}
-              value={search}
-              onChangeText={setSearch}
-              returnKeyType="search"
-              autoCorrect={false}
-            />
-            {search.length > 0 && (
-              <Pressable onPress={() => setSearch('')}>
-                <Ionicons name="close-circle" size={15} color={C.textMuted} />
-              </Pressable>
-            )}
-          </View>
-          <Pressable
-            style={[styles.sortBtn, { backgroundColor: C.card, borderColor: C.border }]}
-            onPress={() => setShowSort(!showSort)}
-          >
-            <Ionicons name="swap-vertical-outline" size={15} color={C.textSecondary} />
-            <Text style={[styles.sortBtnText, { color: C.textSecondary }]}>{currentSortLabel}</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {/* Sort options dropdown */}
-      {showSort && (
-        <View style={[styles.sortDropdown, { backgroundColor: C.card, borderColor: C.border }]}>
-          {SORT_OPTIONS.map(opt => (
+        <View style={[styles.toolbarCard, { backgroundColor: C.card, borderColor: C.border }]}>
+          <View style={styles.toolbarRow}>
+            <View style={[styles.searchWrap, { backgroundColor: C.background, borderColor: C.border }]}>
+              <Ionicons name="search-outline" size={16} color={C.textMuted} />
+              <TextInput
+                style={[styles.searchInput, { color: C.text }]}
+                placeholder="Search your vault…"
+                placeholderTextColor={C.textMuted}
+                value={search}
+                onChangeText={setSearch}
+                returnKeyType="search"
+                autoCorrect={false}
+              />
+              {search.length > 0 && (
+                <Pressable onPress={() => setSearch('')}>
+                  <Ionicons name="close-circle" size={16} color={C.textMuted} />
+                </Pressable>
+              )}
+            </View>
             <Pressable
-              key={opt.value}
-              style={[styles.sortOption, { borderBottomColor: C.border }]}
-              onPress={() => { setSortBy(opt.value); setShowSort(false); }}
+              style={[
+                styles.filterControl,
+                { borderColor: showFilters || activeFilterCount > 0 ? C.primary : C.border },
+                (showFilters || activeFilterCount > 0) && { backgroundColor: C.primary },
+              ]}
+              onPress={() => setShowFilters(value => !value)}
+              testID="vault-filters-toggle"
             >
-              <Text style={[styles.sortOptionText, { color: sortBy === opt.value ? C.primary : C.text }]}>{opt.label}</Text>
-              {sortBy === opt.value && <Ionicons name="checkmark" size={16} color={C.primary} />}
+              <Ionicons name="options-outline" size={17} color={showFilters || activeFilterCount > 0 ? '#fff' : C.textSecondary} />
+              {activeFilterCount > 0 && (
+                <View style={styles.activeFilterBadge}>
+                  <Text style={styles.activeFilterBadgeText}>{activeFilterCount}</Text>
+                </View>
+              )}
+              <Ionicons name={showFilters ? 'chevron-up' : 'chevron-down'} size={13} color={showFilters || activeFilterCount > 0 ? '#fff' : C.textMuted} />
             </Pressable>
-          ))}
+          </View>
+
+          {showFilters && (
+            <View style={[styles.filterPanel, { borderTopColor: C.border }]}>
+              <Text style={[styles.filterLabel, { color: C.textMuted }]}>CATEGORY</Text>
+              <View style={styles.filterChipWrap}>
+                {CATEGORY_OPTIONS.map(option => {
+                  const active = categoryFilter === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      style={[
+                        styles.categoryChip,
+                        { backgroundColor: active ? C.primary : C.background, borderColor: active ? C.primary : C.border },
+                      ]}
+                      onPress={() => { setCategoryFilter(option.value); setSearch(''); }}
+                      testID={`vault-category-${option.value}`}
+                    >
+                      <Ionicons name={option.icon} size={13} color={active ? '#fff' : C.textMuted} />
+                      <Text style={[styles.categoryChipText, { color: active ? '#fff' : C.textSecondary }]}>{option.shortLabel}</Text>
+                      <Text style={[styles.inlineCount, { color: active ? '#fff' : C.textMuted }]}>{categoryCounts[option.value]}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.filterLabel, { color: C.textMuted }]}>STATUS</Text>
+              <View style={styles.filterChipWrap}>
+                {([
+                  { value: 'all' as const, label: 'All' },
+                  { value: 'upcoming' as const, label: 'Upcoming' },
+                  { value: 'past' as const, label: 'Attended' },
+                ]).map(option => {
+                  const active = statusFilter === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      style={[styles.statusChip, { backgroundColor: active ? C.primary : C.background, borderColor: active ? C.primary : C.border }]}
+                      onPress={() => setStatusFilter(option.value)}
+                    >
+                      <Text style={[styles.statusChipText, { color: active ? '#fff' : C.textSecondary }]}>{option.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.filterLabel, { color: C.textMuted }]}>SORT BY</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sortChipRow}>
+                {SORT_OPTIONS.map(option => {
+                  const active = sortBy === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      style={[styles.statusChip, { backgroundColor: active ? C.primary : C.background, borderColor: active ? C.primary : C.border }]}
+                      onPress={() => setSortBy(option.value)}
+                    >
+                      <Text style={[styles.statusChipText, { color: active ? '#fff' : C.textSecondary }]}>{option.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {activeFilterCount > 0 && (
+                <Pressable
+                  style={styles.resetFilters}
+                  onPress={() => { setCategoryFilter('all'); setStatusFilter('all'); setSortBy('date-desc'); }}
+                >
+                  <Ionicons name="refresh-outline" size={14} color={C.primary} />
+                  <Text style={[styles.resetFiltersText, { color: C.primary }]}>Reset filters</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
         </View>
       )}
 
@@ -854,14 +920,18 @@ export default function VaultScreen() {
           <Text style={[styles.emptyTitle, { color: C.text }]}>
             {search
               ? `No results for "${search}"`
-              : categoryFilter === 'concert'
+              : categoryFilter === 'all'
+                ? 'Your vault is empty'
+                : categoryFilter === 'concert'
                 ? 'No tickets yet'
                 : `No ${currentCategory.label.toLowerCase()} yet`}
           </Text>
           <Text style={[styles.emptyText, { color: C.textMuted }]}>
             {search
               ? 'Try a different search term.'
-              : categoryFilter === 'concert'
+              : categoryFilter === 'all'
+                ? 'Your tickets, passes, credentials, and digital assets will appear here.'
+                : categoryFilter === 'concert'
                 ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
                 : `Your ${currentCategory.label.toLowerCase()} will appear here when they are issued.`}
           </Text>
@@ -869,7 +939,7 @@ export default function VaultScreen() {
             <Pressable style={[styles.discoverBtn, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border }]} onPress={() => setSearch('')}>
               <Text style={[styles.discoverBtnText, { color: C.textSecondary }]}>Clear search</Text>
             </Pressable>
-          ) : categoryFilter === 'concert' && (
+          ) : (categoryFilter === 'all' || categoryFilter === 'concert') && (
             <Pressable
               style={[styles.discoverBtn, { backgroundColor: C.primary }]}
               onPress={() => router.push('/' as any)}
@@ -940,7 +1010,13 @@ export default function VaultScreen() {
               <Text style={[styles.sectionTitle, { color: C.text }]}>Your listings</Text>
               <Text style={[styles.sectionSub, { color: C.textMuted }]}>Tickets and usernames currently for sale</Text>
             </View>
-            <Text style={[styles.resaleCount, { color: C.textMuted }]}>{resaleListings.length}</Text>
+            <Pressable
+              style={[styles.marketplaceLink, { borderColor: C.border, backgroundColor: C.card }]}
+              onPress={() => router.push('/(tabs)/marketplace' as any)}
+            >
+              <Text style={[styles.marketplaceLinkText, { color: C.textSecondary }]}>Marketplace</Text>
+              <Ionicons name="open-outline" size={13} color={C.textSecondary} />
+            </Pressable>
           </View>
 
           {resaleListings.length === 0 ? (
@@ -954,7 +1030,7 @@ export default function VaultScreen() {
               </Text>
               <Pressable
                 style={[styles.discoverBtn, { backgroundColor: C.primary }]}
-                onPress={() => setViewMode('vault')}
+                onPress={() => selectView('vault')}
               >
                 <Ionicons name="wallet-outline" size={15} color="#fff" />
                 <Text style={styles.discoverBtnText}>View Vault</Text>
@@ -965,6 +1041,18 @@ export default function VaultScreen() {
               <ResaleListingCard key={listing.id} listing={listing} onCancel={handleCancelListing} />
             ))
           )}
+
+          <View style={[styles.secureResaleCard, { backgroundColor: C.card, borderColor: C.border }]}>
+            <View style={[styles.secureResaleIcon, { backgroundColor: C.primary + '18' }]}>
+              <Ionicons name="shield-checkmark-outline" size={20} color={C.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.secureResaleTitle, { color: C.text }]}>Secure resale</Text>
+              <Text style={[styles.secureResaleText, { color: C.textMuted }]}>
+                Every resale is verified before ownership moves to the buyer.
+              </Text>
+            </View>
+          </View>
         </ScrollView>
       )}
 
@@ -1022,17 +1110,16 @@ const styles = StyleSheet.create({
   withdrawPill: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 20, paddingHorizontal: 11, paddingVertical: 7 },
   withdrawPillText: { color: '#fff', fontSize: 11, fontWeight: '800' },
 
-  categoryScroll: { paddingHorizontal: 20, gap: 8, paddingBottom: 12 },
-  categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 20, borderWidth: 1, paddingLeft: 11, paddingRight: 6, paddingVertical: 7 },
+  categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 20, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 7 },
   categoryChipText: { fontSize: 12, fontWeight: '700' },
-  categoryChipCount: { minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  categoryChipCountText: { fontSize: 10, fontWeight: '800' },
+  inlineCount: { fontSize: 10, fontWeight: '800', marginLeft: 1 },
   resaleView: { flex: 1 },
-  resaleViewContent: { paddingHorizontal: 20, paddingBottom: 100 },
+  resaleViewContent: { paddingHorizontal: 20, paddingBottom: 140 },
   resaleSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 12 },
   sectionTitle: { fontSize: 18, fontWeight: '800' },
   sectionSub: { fontSize: 11, marginTop: 3 },
-  resaleCount: { fontSize: 15, fontWeight: '800' },
+  marketplaceLink: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7 },
+  marketplaceLinkText: { fontSize: 11, fontWeight: '700' },
   resaleListingCard: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, overflow: 'hidden', marginBottom: 12 },
   resaleListingImage: { width: 96, minHeight: 132 },
   resaleListingBody: { flex: 1, padding: 12, justifyContent: 'space-between' },
@@ -1046,6 +1133,10 @@ const styles = StyleSheet.create({
   listedStatusText: { color: '#F59E0B', fontSize: 10, fontWeight: '800' },
   resaleEmpty: { alignItems: 'center', paddingTop: 54, paddingHorizontal: 20, gap: 10 },
   resaleEmptyIcon: { width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  secureResaleCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, borderWidth: 1, borderRadius: 14, padding: 14, marginTop: 8 },
+  secureResaleIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  secureResaleTitle: { fontSize: 13, fontWeight: '800', marginBottom: 3 },
+  secureResaleText: { fontSize: 11, lineHeight: 16 },
 
   successBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 20, borderRadius: 10, padding: 12, borderWidth: 1, marginBottom: 8 },
   successText: { fontSize: 13, fontWeight: '600', flex: 1 },
@@ -1053,17 +1144,23 @@ const styles = StyleSheet.create({
   nftBanner: { marginHorizontal: 20, borderRadius: 10, padding: 12, borderWidth: 1, marginBottom: 10 },
   nftBannerText: { color: '#818CF8', fontSize: 12, fontWeight: '600' },
 
-  searchSortRow: { flexDirection: 'row', paddingHorizontal: 20, gap: 8, marginBottom: 8 },
+  toolbarCard: { marginHorizontal: 20, marginBottom: 12, borderRadius: 16, borderWidth: 1, padding: 10 },
+  toolbarRow: { flexDirection: 'row', gap: 8 },
   searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
   searchInput: { flex: 1, fontSize: 14 },
-  sortBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
-  sortBtnText: { fontSize: 12, fontWeight: '600' },
+  filterControl: { minWidth: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9 },
+  activeFilterBadge: { minWidth: 17, height: 17, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.24)', paddingHorizontal: 4 },
+  activeFilterBadgeText: { color: '#fff', fontSize: 9, fontWeight: '900' },
+  filterPanel: { borderTopWidth: 1, marginTop: 10, paddingTop: 11, gap: 8 },
+  filterLabel: { fontSize: 9, fontWeight: '900', letterSpacing: 1.1, marginTop: 2 },
+  filterChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  statusChip: { borderRadius: 20, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 7 },
+  statusChipText: { fontSize: 11, fontWeight: '700' },
+  sortChipRow: { gap: 6 },
+  resetFilters: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5, paddingTop: 3 },
+  resetFiltersText: { fontSize: 11, fontWeight: '700' },
 
-  sortDropdown: { marginHorizontal: 20, borderRadius: 12, borderWidth: 1, marginBottom: 8, overflow: 'hidden' },
-  sortOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
-  sortOptionText: { fontSize: 14, fontWeight: '600' },
-
-  list: { paddingHorizontal: 20, paddingBottom: 100 },
+  list: { paddingHorizontal: 20, paddingBottom: 140 },
 
   card: { borderRadius: 16, overflow: 'hidden', marginBottom: 16, borderWidth: 1 },
   imageWrap: { height: 170, position: 'relative' },
