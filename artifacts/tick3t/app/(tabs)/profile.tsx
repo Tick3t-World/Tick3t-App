@@ -85,6 +85,9 @@ function parseDateStr(s: string): Date {
 function todayDate(): Date {
   const d = new Date(); d.setHours(0, 0, 0, 0); return d;
 }
+function formatSocialHandle(handle: string): string {
+  return '@' + handle.replace(/^@+/, '').trim();
+}
 
 // ── Main screen ───────────────────────────────────────────────────────────────
 
@@ -320,7 +323,7 @@ export default function ProfileScreen() {
           const ringColor  = brand ? brand.color : C.primary;
           const avatarBg   = brand ? brand.bg    : C.primary + '22';
           const accentText = brand ? brand.color  : C.primary;
-          const socialHandle = active ? '@' + connectedSocials[active] : null;
+          const socialHandle = active ? formatSocialHandle(connectedSocials[active]) : null;
 
           return (
             <View style={styles.avatarSection}>
@@ -576,7 +579,7 @@ export default function ProfileScreen() {
               style={[styles.sheetBtn, { backgroundColor: C.primary, opacity: socialHandle.trim() ? 1 : 0.45 }]}
               onPress={() => {
                 if (!socialHandle.trim()) return;
-                connectSocial(socialModal!, '@' + socialHandle.replace('@', '').trim());
+                connectSocial(socialModal!, formatSocialHandle(socialHandle));
                 setSocialModal(null);
                 setSocialHandle('');
               }}
@@ -726,7 +729,7 @@ export default function ProfileScreen() {
                             )}
                           </View>
                           <Text style={[styles.socialHandleText, { color: connected ? s.color : C.textMuted }]}>
-                            {connected ? '@' + connectedSocials[s.platform] : 'Not connected'}
+                            {connected ? formatSocialHandle(connectedSocials[s.platform]) : 'Not connected'}
                           </Text>
                         </View>
                         <View style={{ gap: 6 }}>
