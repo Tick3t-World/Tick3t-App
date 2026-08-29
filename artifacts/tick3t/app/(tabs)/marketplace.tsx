@@ -309,16 +309,6 @@ export default function MarketplaceScreen() {
           </View>
         )}
 
-        <View style={styles.resultsRow}>
-          <Text style={[styles.resultsText, { color: C.textSecondary }]}>
-            <Text style={{ color: C.text, fontWeight: '900' }}>{filtered.length}</Text> listing{filtered.length === 1 ? '' : 's'}
-          </Text>
-          <Pressable style={styles.sortShortcut} onPress={openFilters}>
-            <Ionicons name="swap-vertical-outline" size={13} color={C.textMuted} />
-            <Text style={[styles.sortShortcutText, { color: C.textMuted }]}>{currentSortLabel}</Text>
-          </Pressable>
-        </View>
-
         {/* Info banner */}
         <View style={[styles.banner, { backgroundColor: C.primary + '15', borderColor: C.primary + '40' }]}>
           <Ionicons name="shield-checkmark-outline" size={15} color={C.primary} />
@@ -874,10 +864,6 @@ const styles = StyleSheet.create({
   activeChip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 18, paddingHorizontal: 9, paddingVertical: 6 },
   activeChipText: { fontSize: 10, fontWeight: '800' },
   clearInlineText: { fontSize: 10, fontWeight: '700', textDecorationLine: 'underline' },
-  resultsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  resultsText: { fontSize: 12 },
-  sortShortcut: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  sortShortcutText: { fontSize: 10, fontWeight: '700' },
 
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, padding: 14, borderWidth: 1 },
   bannerText: { fontSize: 13, fontWeight: '600', lineHeight: 19, flex: 1 },
