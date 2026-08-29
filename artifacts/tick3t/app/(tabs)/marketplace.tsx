@@ -24,6 +24,14 @@ const SORT_OPTIONS = [
   { label: 'Price ↓', value: 'price-desc' },
 ];
 
+type MarketplaceViewMode = 'cards' | 'compact';
+
+function getPriceChange(listing: MarketplaceListing) {
+  if (listing.originalPrice <= 0) return { percentage: 0, isPremium: false };
+  const percentage = Math.round(((listing.resalePrice - listing.originalPrice) / listing.originalPrice) * 100);
+  return { percentage, isPremium: percentage > 0 };
+}
+
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
@@ -36,6 +44,8 @@ export default function MarketplaceScreen() {
   const [sortBy, setSortBy] = useState('newest');
   const [priceRange, setPriceRange] = useState('all');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<MarketplaceViewMode>('cards');
+  const [authPromptVisible, setAuthPromptVisible] = useState(false);
 
   // Staged filter values (applied only on "Apply")
   const [stagedCategory, setStagedCategory] = useState('All');
@@ -83,6 +93,9 @@ export default function MarketplaceScreen() {
     (active !== 'All' ? 1 : 0) +
     (sortBy !== 'newest' ? 1 : 0) +
     (priceRange !== 'all' ? 1 : 0);
+  const verifiedListingCount = marketplace.filter(listing => listing.sellerVerified).length;
+  const currentSortLabel = SORT_OPTIONS.find(option => option.value === sortBy)?.label ?? 'Newest';
+  const currentPriceLabel = PRICE_RANGES.find(option => option.value === priceRange)?.label ?? 'Any price';
 
   const openFilters = () => {
     setStagedCategory(active);
@@ -107,14 +120,7 @@ export default function MarketplaceScreen() {
 
   const requireAuth = (action: () => void) => {
     if (!isAuthenticated) {
-      Alert.alert(
-        'Sign in required',
-        'Create a free Tick3t account to buy and make offers on tickets.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Sign In', onPress: () => router.push('/(auth)/sign-in') },
-        ]
-      );
+      setAuthPromptVisible(true);
       return;
     }
     action();
@@ -194,13 +200,31 @@ export default function MarketplaceScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
       {/* Header */}
       <View style={styles.header}>
-        <View>
+        <View style={{ flex: 1 }}>
+          <View style={styles.eyebrow}>
+            <Ionicons name="shield-checkmark-outline" size={12} color={C.primary} />
+            <Text style={[styles.eyebrowText, { color: C.primary }]}>VERIFIED RESALE</Text>
+          </View>
           <Text style={[styles.title, { color: C.text }]}>Marketplace</Text>
-          <Text style={[styles.subtitle, { color: C.textSecondary }]}>Verified ticket resale</Text>
+          <Text style={[styles.subtitle, { color: C.textSecondary }]}>
+            Authentic tickets from real fans.
+          </Text>
         </View>
         <View style={[styles.liveBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
           <View style={[styles.liveDot, { backgroundColor: C.primary }]} />
           <Text style={[styles.liveText, { color: C.primary }]}>LIVE</Text>
+        </View>
+      </View>
+
+      <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border }]}>
+        <View style={styles.marketStat}>
+          <Text style={[styles.marketStatValue, { color: C.text }]}>{marketplace.length}</Text>
+          <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>ACTIVE LISTINGS</Text>
+        </View>
+        <View style={[styles.marketStatDivider, { backgroundColor: C.border }]} />
+        <View style={styles.marketStat}>
+          <Text style={[styles.marketStatValue, { color: C.text }]}>{verifiedListingCount}</Text>
+          <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>VERIFIED SELLERS</Text>
         </View>
       </View>
 
@@ -210,7 +234,7 @@ export default function MarketplaceScreen() {
           <Ionicons name="search-outline" size={16} color={C.textMuted} />
           <TextInput
             style={[styles.searchInput, { color: C.text }]}
-            placeholder="Search events, sellers, locations…"
+            placeholder="Events, sellers, places…"
             placeholderTextColor={C.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -237,14 +261,69 @@ export default function MarketplaceScreen() {
             </View>
           )}
         </Pressable>
+        <View style={[styles.viewToggle, { backgroundColor: C.card, borderColor: C.border }]}>
+          {([
+            { value: 'cards' as const, icon: 'grid-outline' as const },
+            { value: 'compact' as const, icon: 'list-outline' as const },
+          ]).map(option => (
+            <Pressable
+              key={option.value}
+              style={[styles.viewToggleBtn, viewMode === option.value && { backgroundColor: C.primary }]}
+              onPress={() => setViewMode(option.value)}
+              accessibilityLabel={`${option.value} view`}
+            >
+              <Ionicons
+                name={option.icon}
+                size={16}
+                color={viewMode === option.value ? '#fff' : C.textMuted}
+              />
+            </Pressable>
+          ))}
+        </View>
       </View>
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+        {activeFilterCount > 0 && (
+          <View style={styles.activeChips}>
+            {active !== 'All' && (
+              <Pressable style={[styles.activeChip, { backgroundColor: C.primary + '18', borderColor: C.primary + '44' }]} onPress={() => setActive('All')}>
+                <Text style={[styles.activeChipText, { color: C.primary }]}>{active}</Text>
+                <Ionicons name="close" size={12} color={C.primary} />
+              </Pressable>
+            )}
+            {priceRange !== 'all' && (
+              <Pressable style={[styles.activeChip, { backgroundColor: C.primary + '18', borderColor: C.primary + '44' }]} onPress={() => setPriceRange('all')}>
+                <Text style={[styles.activeChipText, { color: C.primary }]}>{currentPriceLabel}</Text>
+                <Ionicons name="close" size={12} color={C.primary} />
+              </Pressable>
+            )}
+            {sortBy !== 'newest' && (
+              <Pressable style={[styles.activeChip, { backgroundColor: C.primary + '18', borderColor: C.primary + '44' }]} onPress={() => setSortBy('newest')}>
+                <Text style={[styles.activeChipText, { color: C.primary }]}>{currentSortLabel}</Text>
+                <Ionicons name="close" size={12} color={C.primary} />
+              </Pressable>
+            )}
+            <Pressable onPress={clearAllFilters}>
+              <Text style={[styles.clearInlineText, { color: C.textMuted }]}>Clear all</Text>
+            </Pressable>
+          </View>
+        )}
+
+        <View style={styles.resultsRow}>
+          <Text style={[styles.resultsText, { color: C.textSecondary }]}>
+            <Text style={{ color: C.text, fontWeight: '900' }}>{filtered.length}</Text> listing{filtered.length === 1 ? '' : 's'}
+          </Text>
+          <Pressable style={styles.sortShortcut} onPress={openFilters}>
+            <Ionicons name="swap-vertical-outline" size={13} color={C.textMuted} />
+            <Text style={[styles.sortShortcutText, { color: C.textMuted }]}>{currentSortLabel}</Text>
+          </Pressable>
+        </View>
+
         {/* Info banner */}
         <View style={[styles.banner, { backgroundColor: C.primary + '15', borderColor: C.primary + '40' }]}>
           <Ionicons name="shield-checkmark-outline" size={15} color={C.primary} />
           <Text style={[styles.bannerText, { color: C.primary }]}>
-            All resale tickets are verified on the TON blockchain. Safe &amp; secure.
+            Ownership verified before purchase. Ticket transfer is protected end-to-end.
           </Text>
         </View>
 
@@ -266,75 +345,150 @@ export default function MarketplaceScreen() {
           </View>
         ) : (
           filtered.map(listing => {
-            const premium = listing.resalePrice > listing.originalPrice;
-            const premiumPct = Math.round(((listing.resalePrice - listing.originalPrice) / listing.originalPrice) * 100);
+            const { percentage, isPremium } = getPriceChange(listing);
+            const priceChangeColor = isPremium ? C.warning : C.primary;
+
+            if (viewMode === 'compact') {
+              return (
+                <View key={listing.id} style={[styles.compactCard, { backgroundColor: C.card, borderColor: C.border }]}>
+                  <Image source={{ uri: listing.eventImage }} style={styles.compactImage} />
+                  <View style={styles.compactBody}>
+                    <View style={styles.compactTitleRow}>
+                      <Text style={[styles.compactTitle, { color: C.text }]} numberOfLines={1}>{listing.eventTitle}</Text>
+                      {listing.sellerVerified && <Ionicons name="shield-checkmark" size={14} color={C.primary} />}
+                    </View>
+                    <Text style={[styles.compactMeta, { color: C.textMuted }]} numberOfLines={1}>
+                      {listing.eventDate} · {listing.city ?? listing.eventLocation}
+                    </Text>
+                    <Text style={[styles.compactMeta, { color: C.textSecondary }]} numberOfLines={1}>
+                      {listing.tierName} · @{listing.seller}
+                    </Text>
+                    <View style={styles.compactBottom}>
+                      <View style={styles.compactPriceRow}>
+                        <Text style={[styles.compactPrice, { color: C.text }]}>${listing.resalePrice}</Text>
+                        <Text style={[styles.compactDelta, { color: priceChangeColor }]}>
+                          {percentage > 0 ? '+' : ''}{percentage}%
+                        </Text>
+                      </View>
+                      {listing.ticketId ? (
+                        <Pressable style={[styles.compactAction, { backgroundColor: C.warning + '18' }]} onPress={() => handleDemoSale(listing)}>
+                          <Text style={[styles.compactActionText, { color: C.warning }]}>Simulate</Text>
+                        </Pressable>
+                      ) : (
+                        <View style={styles.compactActions}>
+                          <Pressable style={[styles.compactIconAction, { borderColor: C.border }]} onPress={() => handleOffer(listing)}>
+                            <Ionicons name="chatbubble-outline" size={14} color={C.textSecondary} />
+                          </Pressable>
+                          <Pressable style={[styles.compactAction, { backgroundColor: C.primary }]} onPress={() => handleBuy(listing)}>
+                            <Text style={styles.compactActionText}>Buy</Text>
+                            <Ionicons name="arrow-forward" size={13} color="#fff" />
+                          </Pressable>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              );
+            }
+
             return (
               <View key={listing.id} style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
-                <Image source={{ uri: listing.eventImage }} style={styles.cardImage} />
+                <View style={styles.cardImageWrap}>
+                  <Image source={{ uri: listing.eventImage }} style={styles.cardImage} />
+                  <View style={[styles.imageCategoryBadge, { backgroundColor: C.card + 'EE' }]}>
+                    <Text style={[styles.imageCategoryText, { color: C.text }]}>{listing.eventCategory}</Text>
+                  </View>
+                  <View style={[styles.timeLeftBadge, { backgroundColor: C.card + 'EE' }]}>
+                    <Ionicons name="time-outline" size={11} color={C.textSecondary} />
+                    <Text style={[styles.timeLeftText, { color: C.textSecondary }]}>{listing.timeLeft ?? listing.listed}</Text>
+                  </View>
+                </View>
                 <View style={styles.cardBody}>
-                  <View style={styles.cardBadgeRow}>
-                    <View style={[styles.badge, { backgroundColor: C.primary + '22', borderColor: C.primary + '44' }]}>
-                      <Text style={[styles.badgeText, { color: C.primary }]}>{listing.eventCategory}</Text>
+                  <View style={styles.sellerRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.cardTitle, { color: C.text }]} numberOfLines={2}>{listing.eventTitle}</Text>
+                      <Text style={[styles.listedAge, { color: C.textMuted }]}>Listed {listing.listed}</Text>
                     </View>
                     {listing.sellerVerified && (
-                      <View style={[styles.badge, { backgroundColor: '#6366F122', borderColor: '#6366F144' }]}>
-                        <Ionicons name="checkmark-circle" size={11} color="#818CF8" />
-                        <Text style={[styles.badgeText, { color: '#818CF8' }]}>Verified Seller</Text>
+                      <View style={[styles.sellerTrust, { backgroundColor: C.primary + '15' }]}>
+                        <Ionicons name="shield-checkmark" size={13} color={C.primary} />
+                        <View>
+                          <Text style={[styles.sellerTrustLabel, { color: C.primary }]}>VERIFIED</Text>
+                          <Text style={[styles.sellerRating, { color: C.textSecondary }]}>★ {listing.sellerRating?.toFixed(1) ?? '4.8'}</Text>
+                        </View>
                       </View>
                     )}
                   </View>
-                  <Text style={[styles.cardTitle, { color: C.text }]} numberOfLines={1}>{listing.eventTitle}</Text>
-                  <View style={styles.metaRow}>
-                    <Ionicons name="calendar-outline" size={12} color={C.textSecondary} />
-                    <Text style={[styles.cardMeta, { color: C.textSecondary }]}>{listing.eventDate}</Text>
-                  </View>
-                  <View style={styles.metaRow}>
-                    <Ionicons name="location-outline" size={12} color={C.textSecondary} />
-                    <Text style={[styles.cardMeta, { color: C.textSecondary }]}>{listing.eventLocation}</Text>
-                  </View>
-                  <View style={styles.metaRow}>
-                    <Ionicons name="ticket-outline" size={12} color={C.textSecondary} />
-                    <Text style={[styles.cardMeta, { color: C.textSecondary }]}>{listing.tierName} · Qty: {listing.quantity}</Text>
-                  </View>
-                  <View style={styles.metaRow}>
-                    <Ionicons name="person-outline" size={12} color={C.textMuted} />
-                    <Text style={[styles.cardMeta, { color: C.textMuted }]}>@{listing.seller} · {listing.listed}</Text>
+
+                  <View style={styles.eventFacts}>
+                    <View style={styles.factRow}>
+                      <Ionicons name="calendar-outline" size={13} color={C.textSecondary} />
+                      <Text style={[styles.cardMeta, { color: C.textSecondary }]}>{listing.eventDate}{listing.eventTime ? ` · ${listing.eventTime}` : ''}</Text>
+                    </View>
+                    <View style={styles.factRow}>
+                      <Ionicons name="location-outline" size={13} color={C.textSecondary} />
+                      <Text style={[styles.cardMeta, { color: C.textSecondary }]} numberOfLines={1}>{listing.eventLocation}</Text>
+                    </View>
                   </View>
 
-                  <View style={styles.priceRow}>
+                  <View style={[styles.marketValueRow, { borderTopColor: C.border }]}>
                     <View>
                       <Text style={[styles.resalePrice, { color: C.primary }]}>${listing.resalePrice}</Text>
-                      <Text style={[styles.originalPrice, { color: C.textMuted }]}>
-                        Original: ${listing.originalPrice}
-                        {premium && <Text style={{ color: '#F59E0B' }}> +{premiumPct}%</Text>}
-                      </Text>
+                      <View style={styles.priceContext}>
+                        <Text style={[styles.originalPrice, { color: C.textMuted }]}>Original ${listing.originalPrice}</Text>
+                        <View style={[styles.priceChangeBadge, { backgroundColor: priceChangeColor + '18' }]}>
+                          <Ionicons name={isPremium ? 'trending-up' : 'trending-down'} size={11} color={priceChangeColor} />
+                          <Text style={[styles.priceChangeText, { color: priceChangeColor }]}>{percentage > 0 ? '+' : ''}{percentage}%</Text>
+                        </View>
+                      </View>
                     </View>
-                    {listing.ticketId ? (
-                      <Pressable
-                        style={[styles.yourListingPill, { backgroundColor: '#F59E0B18', borderColor: '#F59E0B55' }]}
-                        onPress={() => handleDemoSale(listing)}
-                      >
-                        <Ionicons name="person-circle-outline" size={14} color="#F59E0B" />
-                        <Text style={styles.yourListingText}>Simulate Sale</Text>
-                      </Pressable>
-                    ) : (
-                      <View style={styles.actionButtons}>
+                    <View style={styles.sellerSummary}>
+                      <Text style={[styles.sellerName, { color: C.text }]}>@{listing.seller}</Text>
+                      <Text style={[styles.ticketTier, { color: C.textMuted }]}>{listing.tierName} · Qty {listing.quantity}</Text>
+                    </View>
+                  </View>
+
+                  {(listing.views !== undefined || listing.ticketsSold !== undefined) && (
+                    <View style={[styles.demandRow, { borderTopColor: C.border }]}>
+                      <View style={styles.demandItem}>
+                        <Ionicons name="eye-outline" size={13} color={C.textMuted} />
+                        <Text style={[styles.demandText, { color: C.textMuted }]}>{listing.views ?? 0} views</Text>
+                      </View>
+                      <View style={styles.demandItem}>
+                        <Ionicons name="people-outline" size={13} color={C.textMuted} />
+                        <Text style={[styles.demandText, { color: C.textMuted }]}>
+                          {listing.ticketsSold ?? 0}/{listing.totalTickets ?? 0} sold
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {listing.ticketId ? (
+                    <Pressable
+                      style={[styles.manageListingBtn, { backgroundColor: C.warning + '18', borderColor: C.warning + '55' }]}
+                      onPress={() => handleDemoSale(listing)}
+                    >
+                      <Ionicons name="person-circle-outline" size={15} color={C.warning} />
+                      <Text style={[styles.manageListingText, { color: C.warning }]}>Simulate Sale</Text>
+                    </Pressable>
+                  ) : (
+                    <View style={styles.cardActions}>
                         <Pressable
                           style={[styles.offerBtn, { borderColor: C.border, backgroundColor: C.surface }]}
                           onPress={() => handleOffer(listing)}
                         >
                           <Ionicons name="chatbubble-outline" size={13} color={C.textSecondary} />
-                          <Text style={[styles.offerBtnText, { color: C.textSecondary }]}>Offer</Text>
+                          <Text style={[styles.offerBtnText, { color: C.textSecondary }]}>Make Offer</Text>
                         </Pressable>
                         <Pressable
                           style={[styles.buyBtn, { backgroundColor: C.primary }]}
                           onPress={() => handleBuy(listing)}
                         >
                           <Text style={styles.buyBtnText}>Buy Now</Text>
+                          <Ionicons name="arrow-forward" size={14} color="#fff" />
                         </Pressable>
-                      </View>
-                    )}
-                  </View>
+                    </View>
+                  )}
                 </View>
               </View>
             );
@@ -342,6 +496,43 @@ export default function MarketplaceScreen() {
         )}
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* ── Sign-in Prompt ──────────────────────────────────────────────────────── */}
+      <Modal
+        visible={authPromptVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAuthPromptVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setAuthPromptVisible(false)} />
+          <View style={[styles.modalSheet, { backgroundColor: C.card, borderColor: C.border }]}>
+            <View style={[styles.handle, { backgroundColor: C.border }]} />
+            <View style={[styles.authPromptIcon, { backgroundColor: C.primary + '18' }]}>
+              <Ionicons name="person-circle-outline" size={34} color={C.primary} />
+            </View>
+            <Text style={[styles.modalTitle, styles.authPromptTitle, { color: C.text }]}>Sign in to continue</Text>
+            <Text style={[styles.authPromptText, { color: C.textMuted }]}>
+              Create a free Tick3t account to buy verified resale tickets and make offers to sellers.
+            </Text>
+            <View style={styles.modalActions}>
+              <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={() => setAuthPromptVisible(false)}>
+                <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Not now</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.confirmBuyBtn, { backgroundColor: C.primary }]}
+                onPress={() => {
+                  setAuthPromptVisible(false);
+                  router.push('/(auth)/sign-in');
+                }}
+              >
+                <Text style={styles.confirmBuyText}>Sign In</Text>
+                <Ionicons name="arrow-forward" size={15} color="#fff" />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* ── Filter Sheet ─────────────────────────────────────────────────────────── */}
       <Modal visible={filterOpen} transparent animationType="slide" onRequestClose={() => setFilterOpen(false)}>
@@ -646,11 +837,18 @@ export default function MarketplaceScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 },
+  eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 },
+  eyebrowText: { fontSize: 9, fontWeight: '900', letterSpacing: 1.4 },
   title: { fontSize: 26, fontWeight: '800', letterSpacing: -0.5 },
   subtitle: { fontSize: 13, marginTop: 2 },
   liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1 },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
   liveText: { fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  marketStats: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 14, marginHorizontal: 20, marginBottom: 10, paddingVertical: 10 },
+  marketStat: { flex: 1, alignItems: 'center' },
+  marketStatValue: { fontSize: 19, fontWeight: '900', lineHeight: 22 },
+  marketStatLabel: { fontSize: 8, fontWeight: '800', letterSpacing: 0.8, marginTop: 2 },
+  marketStatDivider: { width: 1, height: 28 },
 
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingBottom: 10 },
   searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
@@ -658,6 +856,8 @@ const styles = StyleSheet.create({
   filterBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   filterBadge: { position: 'absolute', top: -5, right: -5, width: 16, height: 16, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   filterBadgeText: { color: '#fff', fontSize: 9, fontWeight: '800' },
+  viewToggle: { height: 44, flexDirection: 'row', borderWidth: 1, borderRadius: 12, padding: 3 },
+  viewToggleBtn: { width: 31, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
 
   filterSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
   filterClearText: { fontSize: 14, fontWeight: '700' },
@@ -670,6 +870,14 @@ const styles = StyleSheet.create({
 
   list: { flex: 1 },
   listContent: { padding: 20, gap: 16 },
+  activeChips: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
+  activeChip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 18, paddingHorizontal: 9, paddingVertical: 6 },
+  activeChipText: { fontSize: 10, fontWeight: '800' },
+  clearInlineText: { fontSize: 10, fontWeight: '700', textDecorationLine: 'underline' },
+  resultsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  resultsText: { fontSize: 12 },
+  sortShortcut: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  sortShortcutText: { fontSize: 10, fontWeight: '700' },
 
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, padding: 14, borderWidth: 1 },
   bannerText: { fontSize: 13, fontWeight: '600', lineHeight: 19, flex: 1 },
@@ -681,25 +889,65 @@ const styles = StyleSheet.create({
   clearFiltersText: { fontSize: 13, fontWeight: '600' },
 
   card: { borderRadius: 16, borderWidth: 1, overflow: 'hidden' },
-  cardImage: { width: '100%', height: 140 },
+  cardImageWrap: { position: 'relative' },
+  cardImage: { width: '100%', height: 160 },
+  imageCategoryBadge: { position: 'absolute', left: 10, top: 10, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 6 },
+  imageCategoryText: { fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
+  timeLeftBadge: { position: 'absolute', right: 10, top: 10, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 6 },
+  timeLeftText: { fontSize: 9, fontWeight: '800' },
   cardBody: { padding: 14 },
   cardBadgeRow: { flexDirection: 'row', gap: 6, marginBottom: 8, flexWrap: 'wrap' },
   badge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, borderWidth: 1 },
   badgeText: { fontSize: 11, fontWeight: '700' },
-  cardTitle: { fontSize: 16, fontWeight: '800', marginBottom: 8, letterSpacing: -0.2 },
+  sellerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  cardTitle: { fontSize: 17, lineHeight: 21, fontWeight: '900', letterSpacing: -0.2 },
+  listedAge: { fontSize: 9, fontWeight: '600', marginTop: 3 },
+  sellerTrust: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 6 },
+  sellerTrustLabel: { fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
+  sellerRating: { fontSize: 9, fontWeight: '800', marginTop: 1 },
+  eventFacts: { gap: 5, marginTop: 12 },
+  factRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 },
   cardMeta: { fontSize: 12, flex: 1 },
 
   priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  marketValueRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', borderTopWidth: 1, marginTop: 13, paddingTop: 12, gap: 10 },
   resalePrice: { fontSize: 22, fontWeight: '900', letterSpacing: -0.5 },
   originalPrice: { fontSize: 11, marginTop: 2 },
+  priceContext: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
+  priceChangeBadge: { flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 10, paddingHorizontal: 5, paddingVertical: 2 },
+  priceChangeText: { fontSize: 9, fontWeight: '900' },
+  sellerSummary: { alignItems: 'flex-end', flex: 1 },
+  sellerName: { fontSize: 12, fontWeight: '800' },
+  ticketTier: { fontSize: 10, marginTop: 3 },
+  demandRow: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, marginTop: 11, paddingTop: 10 },
+  demandItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  demandText: { fontSize: 10, fontWeight: '600' },
+  cardActions: { flexDirection: 'row', gap: 9, marginTop: 13 },
   actionButtons: { flexDirection: 'row', gap: 8 },
-  offerBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1 },
+  offerBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10, borderWidth: 1 },
   offerBtnText: { fontSize: 13, fontWeight: '600' },
-  buyBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
+  buyBtn: { flex: 1.3, flexDirection: 'row', gap: 6, paddingHorizontal: 16, paddingVertical: 11, borderRadius: 10, minWidth: 80, alignItems: 'center', justifyContent: 'center' },
   buyBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  manageListingBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingVertical: 11, marginTop: 13 },
+  manageListingText: { fontSize: 12, fontWeight: '900' },
   yourListingPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 20, paddingHorizontal: 11, paddingVertical: 8 },
   yourListingText: { color: '#F59E0B', fontSize: 12, fontWeight: '800' },
+
+  compactCard: { flexDirection: 'row', borderWidth: 1, borderRadius: 14, padding: 10, gap: 11 },
+  compactImage: { width: 78, height: 96, borderRadius: 10 },
+  compactBody: { flex: 1, minWidth: 0 },
+  compactTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  compactTitle: { flex: 1, fontSize: 14, fontWeight: '900' },
+  compactMeta: { fontSize: 9, marginTop: 4 },
+  compactBottom: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 9, gap: 7 },
+  compactPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
+  compactPrice: { fontSize: 17, fontWeight: '900' },
+  compactDelta: { fontSize: 9, fontWeight: '900' },
+  compactActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  compactIconAction: { width: 32, height: 32, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  compactAction: { height: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 9, paddingHorizontal: 11 },
+  compactActionText: { color: '#fff', fontSize: 10, fontWeight: '900' },
 
   // Modals
   modalOverlay: { flex: 1, justifyContent: 'flex-end' },
@@ -709,6 +957,9 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
   cancelBtn: { flex: 1, height: 50, borderRadius: 50, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   cancelBtnText: { fontSize: 15, fontWeight: '600' },
+  authPromptIcon: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 14 },
+  authPromptTitle: { textAlign: 'center', marginBottom: 8 },
+  authPromptText: { fontSize: 14, lineHeight: 21, textAlign: 'center', maxWidth: 310, alignSelf: 'center' },
 
   // Buy modal
   buyEventRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 14, borderWidth: 1, padding: 12, marginBottom: 14 },

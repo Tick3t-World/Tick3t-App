@@ -73,7 +73,9 @@ export interface MarketplaceListing {
   eventId: string;
   eventTitle: string;
   eventDate: string;
+  eventTime?: string;
   eventLocation: string;
+  city?: string;
   eventImage: string;
   eventCategory: EventCategory;
   tierName: string;
@@ -81,8 +83,14 @@ export interface MarketplaceListing {
   resalePrice: number;
   seller: string;
   sellerVerified: boolean;
+  sellerRating?: number;
   quantity: number;
   listed: string;
+  timeLeft?: string;
+  views?: number;
+  ticketsSold?: number;
+  totalTickets?: number;
+  description?: string;
   ticketId?: string;
   vaultCategory?: VaultItemCategory;
   vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;

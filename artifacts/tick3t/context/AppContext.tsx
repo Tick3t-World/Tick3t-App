@@ -199,7 +199,9 @@ export type MarketplaceListing = {
   eventId: string;
   eventTitle: string;
   eventDate: string;
+  eventTime?: string;
   eventLocation: string;
+  city?: string;
   eventImage: string;
   eventCategory: EventCategory;
   tierName: string;
@@ -207,8 +209,14 @@ export type MarketplaceListing = {
   resalePrice: number;
   seller: string;
   sellerVerified: boolean;
+  sellerRating?: number;
   quantity: number;
   listed: string;
+  timeLeft?: string;
+  views?: number;
+  ticketsSold?: number;
+  totalTickets?: number;
+  description?: string;
   ticketId?: string; // vault ticket this was listed from (user listings only)
   vaultCategory?: PurchasedTicket['category'];
   vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;
@@ -359,10 +367,10 @@ const MOCK_EVENTS: Event[] = [
 ];
 
 export const INITIAL_MARKETPLACE: MarketplaceListing[] = [
-  { id: 'm1', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'August 16, 2026', eventLocation: 'Brooklyn Warehouse, NYC', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 110, seller: 'alex_nyc', sellerVerified: true, quantity: 1, listed: '2 hours ago' },
-  { id: 'm2', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'August 16, 2026', eventLocation: 'Brooklyn Warehouse, NYC', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 95, seller: 'nft_collector', sellerVerified: false, quantity: 2, listed: '5 hours ago' },
-  { id: 'm3', eventId: '1', eventTitle: 'Bass Drop Festival 2026', eventDate: 'August 15, 2026', eventLocation: 'Miami Beach Arena', eventImage: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=400&h=300&fit=crop', eventCategory: 'Music Festival', tierName: 'VIP', originalPrice: 189, resalePrice: 220, seller: 'miami_party', sellerVerified: true, quantity: 1, listed: '1 day ago' },
-  { id: 'm4', eventId: '6', eventTitle: 'Fashion Week Gala', eventDate: 'October 18, 2026', eventLocation: 'Manhattan Design Center', eventImage: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=400&h=300&fit=crop', eventCategory: 'Fashion', tierName: 'General', originalPrice: 360, resalePrice: 420, seller: 'style_trader', sellerVerified: true, quantity: 1, listed: '3 days ago' },
+  { id: 'm1', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'September 16, 2026', eventTime: '8:00 PM', eventLocation: 'Brooklyn Warehouse, NYC', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 110, seller: 'alex_nyc', sellerVerified: true, sellerRating: 4.9, quantity: 1, listed: '2 hours ago', timeLeft: '18 days', views: 284, ticketsSold: 42, totalTickets: 60, description: 'Immersive projections, digital installations, and underground electronic music in Brooklyn.' },
+  { id: 'm2', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'September 16, 2026', eventTime: '8:00 PM', eventLocation: 'Brooklyn Warehouse, NYC', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 95, seller: 'nft_collector', sellerVerified: false, sellerRating: 4.6, quantity: 2, listed: '5 hours ago', timeLeft: '18 days', views: 197, ticketsSold: 39, totalTickets: 60, description: 'Two general admission tickets for a sold-out night of immersive digital art and music.' },
+  { id: 'm3', eventId: '1', eventTitle: 'Bass Drop Festival 2026', eventDate: 'September 15, 2026', eventTime: '9:00 PM', eventLocation: 'Miami Beach Arena', city: 'Miami', eventImage: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=400&h=300&fit=crop', eventCategory: 'Music Festival', tierName: 'VIP', originalPrice: 189, resalePrice: 220, seller: 'miami_party', sellerVerified: true, sellerRating: 4.8, quantity: 1, listed: '1 day ago', timeLeft: '17 days', views: 521, ticketsSold: 350, totalTickets: 500, description: 'VIP access to Miami’s biggest electronic music night with premium viewing and lounge access.' },
+  { id: 'm4', eventId: '6', eventTitle: 'Fashion Week Gala', eventDate: 'October 18, 2026', eventTime: '7:30 PM', eventLocation: 'Manhattan Design Center', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=400&h=300&fit=crop', eventCategory: 'Fashion', tierName: 'General', originalPrice: 360, resalePrice: 420, seller: 'style_trader', sellerVerified: true, sellerRating: 5, quantity: 1, listed: '3 days ago', timeLeft: '50 days', views: 308, ticketsSold: 118, totalTickets: 180, description: 'Runway access, curated exhibition entry, and admission to the season’s closing gala.' },
 ];
 
 const INITIAL_VAULT_ITEMS: PurchasedTicket[] = [
@@ -601,7 +609,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     AsyncStorage.getItem(MARKETPLACE_KEY).then(raw => {
       if (raw) {
-        try { setMarketplace(JSON.parse(raw)); } catch { /* ignore corrupt data */ }
+        try {
+          const stored: MarketplaceListing[] = JSON.parse(raw);
+          const seedById = new Map(INITIAL_MARKETPLACE.map(listing => [listing.id, listing]));
+          setMarketplace(stored.map(listing => {
+            const refreshedSeed = seedById.get(listing.id);
+            return refreshedSeed ? { ...listing, ...refreshedSeed } : listing;
+          }));
+        } catch { /* ignore corrupt data */ }
       }
     });
     AsyncStorage.getItem(LISTED_IDS_KEY).then(raw => {
