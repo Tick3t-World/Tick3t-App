@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  View, Text, ScrollView, StyleSheet, Pressable, TextInput, Alert,
+  View, Text, ScrollView, StyleSheet, Pressable, TextInput, Alert, Image,
   Modal, KeyboardAvoidingView, Platform, Switch, Share, Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
@@ -110,6 +111,8 @@ export default function ProfileScreen() {
   const [activeOrgSheet, setActiveOrgSheet] = useState<string | null>(null);
   const [settingsModal, setSettingsModal] = useState(false);
   const [expandedFriend, setExpandedFriend] = useState<string | null>(null);
+  const [bannerSheet, setBannerSheet] = useState(false);
+  const [bannerPicking, setBannerPicking] = useState(false);
 
   // Paynow form
   const [paynowPhone, setPaynowPhone] = useState('');
@@ -154,6 +157,38 @@ export default function ProfileScreen() {
   const referralCode = `TICK3T-${(displayName.replace(/\s/g, '').toUpperCase().slice(0, 4) || 'USER')}-${Math.abs(displayName.split('').reduce((a, c) => a + c.charCodeAt(0), 0) % 9000) + 1000}`;
 
   const handleSave = () => { updateUser({ name, email }); setEditing(false); };
+
+  const handlePickBanner = async () => {
+    setBannerPicking(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Photo access needed', 'Allow Tick3t to access your photos to choose a profile banner.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [3, 1],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets[0]?.uri) {
+        updateUser({ bannerImage: result.assets[0].uri });
+        setBannerSheet(false);
+      }
+    } catch {
+      Alert.alert('Could not choose image', 'Please try selecting a different photo.');
+    } finally {
+      setBannerPicking(false);
+    }
+  };
+
+  const handleRemoveBanner = () => {
+    updateUser({ bannerImage: undefined });
+    setBannerSheet(false);
+  };
 
   const handleSignOut = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
@@ -245,6 +280,34 @@ export default function ProfileScreen() {
               </Text>
             </Pressable>
           </View>
+        </View>
+
+        {/* Profile banner */}
+        <View style={styles.bannerSection}>
+          <Pressable
+            testID="profile-banner-button"
+            style={[styles.banner, { backgroundColor: C.surface, borderColor: C.border }]}
+            onPress={() => setBannerSheet(true)}
+            accessibilityRole="button"
+            accessibilityLabel={user?.bannerImage ? 'Edit profile banner' : 'Add profile banner'}
+          >
+            {user?.bannerImage ? (
+              <Image source={{ uri: user.bannerImage }} style={styles.bannerImage} resizeMode="cover" />
+            ) : (
+              <View style={styles.bannerEmpty}>
+                <View style={[styles.bannerEmptyIcon, { backgroundColor: C.primary + '18' }]}>
+                  <Ionicons name="image-outline" size={24} color={C.primary} />
+                </View>
+                <Text style={[styles.bannerEmptyTitle, { color: C.text }]}>Add a profile banner</Text>
+                <Text style={[styles.bannerEmptySubtitle, { color: C.textSecondary }]}>
+                  Make your profile feel like yours
+                </Text>
+              </View>
+            )}
+            <View style={[styles.bannerEditButton, { backgroundColor: C.card, borderColor: C.border }]}>
+              <Ionicons name={user?.bannerImage ? 'pencil' : 'add'} size={16} color={C.text} />
+            </View>
+          </Pressable>
         </View>
 
         {/* Avatar + info */}
@@ -919,6 +982,31 @@ export default function ProfileScreen() {
           </Pressable>
         ))}
       </BottomSheet>
+
+      <BottomSheet visible={bannerSheet} onClose={() => setBannerSheet(false)} title="Profile banner">
+        <Text style={[styles.sheetDesc, { color: C.textSecondary }]}>
+          Add a wide photo to personalize the top of your profile.
+        </Text>
+        <Pressable
+          testID="choose-banner-button"
+          style={[styles.bannerAction, { backgroundColor: C.primary }]}
+          onPress={handlePickBanner}
+          disabled={bannerPicking}
+        >
+          <Ionicons name="images-outline" size={19} color="#fff" />
+          <Text style={styles.bannerActionText}>{bannerPicking ? 'Opening photos…' : 'Choose from photo library'}</Text>
+        </Pressable>
+        {user?.bannerImage && (
+          <Pressable
+            testID="remove-banner-button"
+            style={[styles.removeBannerButton, { borderColor: C.border }]}
+            onPress={handleRemoveBanner}
+          >
+            <Ionicons name="trash-outline" size={18} color={C.destructive} />
+            <Text style={[styles.removeBannerText, { color: C.destructive }]}>Remove banner</Text>
+          </Pressable>
+        )}
+      </BottomSheet>
     </SafeAreaView>
   );
 }
@@ -931,6 +1019,15 @@ const styles = StyleSheet.create({
   cogBtn: { width: 36, height: 36, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   editBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   editBtnText: { fontSize: 14, fontWeight: '600' },
+
+  bannerSection: { marginHorizontal: 20, marginTop: 4 },
+  banner: { height: 148, borderRadius: 20, borderWidth: 1, overflow: 'hidden', position: 'relative' },
+  bannerImage: { width: '100%', height: '100%' },
+  bannerEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5 },
+  bannerEmptyIcon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
+  bannerEmptyTitle: { fontSize: 15, fontWeight: '800' },
+  bannerEmptySubtitle: { fontSize: 12 },
+  bannerEditButton: { position: 'absolute', top: 12, right: 12, width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
 
   // Organizer sheet
   orgSheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1 },
@@ -1070,6 +1167,10 @@ const styles = StyleSheet.create({
   fieldText: { flex: 1, fontSize: 15 },
   sheetBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 52, borderRadius: 50, marginTop: 4 },
   sheetBtnText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  bannerAction: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 52, borderRadius: 50, marginTop: 4 },
+  bannerActionText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  removeBannerButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: 50, borderWidth: 1, marginTop: 10 },
+  removeBannerText: { fontSize: 14, fontWeight: '700' },
 
   tonInfoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderRadius: 12, borderWidth: 1, padding: 12, marginBottom: 18 },
   tonInfoText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },

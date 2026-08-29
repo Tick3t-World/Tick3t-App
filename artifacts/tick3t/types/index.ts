@@ -102,6 +102,7 @@ export interface User {
   email: string;
   role: 'user' | 'organizer';
   isVerified: boolean;
+  bannerImage?: string;
 }
 
 export type NotificationType =
