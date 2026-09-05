@@ -1,0 +1,38 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "XPNvftT-ibucX5dtXLcMw"
+uri = "file://artifacts/tick3t-campaign/public/audio/bg_music.mp3"
+type = "audio"
+title = "Tick3t campaign music"
+description = "Generated music: Driving electronic and cinematic instrumental background music scoring a vertical event-ticketing app campaign. Punchy synth bass, crisp percussion, bright arpeggiators, 120 BPM, exc…"
+logical_id = "8edfd80e-44bc-4b95-8197-114a68c9918b"
+
+[[outputs]]
+id = "5QowOXhxZxhhrmCJCP1do"
+uri = "file://artifacts/tick3t-campaign/public/images/tick3t-key-visual.png"
+type = "image"
+title = "Tick3t Campaign Key Visual"
+description = "A 9:16 promotional illustration using the official Tick3t wordmark, ticket/check icon, and gold digital-key app icon."
+logical_id = "5dcb151c-7614-4576-b29e-923e30cc51ff"
+content_hash = "sha256:c6ccb551a1f423a2835e9f3d62a85328e8e143447eb63a18301d904efad80ee1"
+size = 1602691
+mtime_ms = 1788652094475
+storage_uri = "gcs://replit-rams-assets-kirk/rams/assets/repl:d34ebef1-bcd0-409f-8219-dda6f32faf2e/5dcb151c-7614-4576-b29e-923e30cc51ff/c10293aa-c788-4863-bf51-623f794e5c8b"
+storage_version_token = "1788652100673399"
+content_type = "image/png"
+
+[[outputs]]
+id = "suh6iULIuJj_2Huxq5oTx"
+uri = "file://artifacts/tick3t-campaign/public/images/tick3t-campaign-visual.png"
+type = "image"
+title = "Tick3t Campaign Visual"
+description = "Updated 9:16 campaign artwork using only the official Tick3t wordmark and blue ticket/check logo."
+logical_id = "c3e94d24-e54d-401b-a9fa-4fc8ff54b3c2"
+content_hash = "sha256:03f500e2bfaed93b4523956fd9858ab61c796b97fdc5189a28e83e9da15be4c0"
+size = 1094431
+mtime_ms = 1788652172958
+storage_uri = "gcs://replit-rams-assets-kirk/rams/assets/repl:d34ebef1-bcd0-409f-8219-dda6f32faf2e/c3e94d24-e54d-401b-a9fa-4fc8ff54b3c2/b18e0ec7-6438-40ad-91ef-5552f815f521"
+storage_version_token = "1788652205350023"
+content_type = "image/png"

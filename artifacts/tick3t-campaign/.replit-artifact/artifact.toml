@@ -1,0 +1,29 @@
+kind = "video"
+videoAspectRatio = "9:16"
+previewPath = "/tick3t-campaign/"
+title = "Tick3t Campaign Video"
+description = "A 9:16 social advertising campaign for Tick3t, combining an export-ready key illustration with a short motion ad for attendees and potential event partners."
+version = "1.0.0"
+id = "artifacts/tick3t-campaign"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/tick3t-campaign/" ]
+localPort = 18181
+
+[services.development]
+run = "pnpm --filter @workspace/tick3t-campaign run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/tick3t-campaign", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/tick3t-campaign/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18181"
+BASE_PATH = "/tick3t-campaign/"
