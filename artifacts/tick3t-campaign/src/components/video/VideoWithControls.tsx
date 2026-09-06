@@ -19,10 +19,10 @@ import VideoTemplate, { SCENE_DURATIONS } from './VideoTemplate';
 import { useSceneControls } from './useSceneControls';
 
 const SCENE_DETAILS: Record<string, { title: string; filePath: string }> = {
-  scene1: { title: 'Unlock Your Event Key', filePath: 'src/components/video/video_scenes/Scene1.tsx' },
-  scene2: { title: 'Never Miss Out', filePath: 'src/components/video/video_scenes/Scene2.tsx' },
-  scene3: { title: 'One App, Every Moment', filePath: 'src/components/video/video_scenes/Scene3.tsx' },
-  scene4: { title: 'Tick3t Brand Close', filePath: 'src/components/video/video_scenes/Scene4.tsx' },
+  scene1: { title: 'Found the Perfect Night Out', filePath: 'src/components/video/video_scenes/Scene1.tsx' },
+  scene2: { title: 'The Whole Group is In', filePath: 'src/components/video/video_scenes/Scene2.tsx' },
+  scene3: { title: 'Just Scan and Dancing', filePath: 'src/components/video/video_scenes/Scene3.tsx' },
+  scene4: { title: 'One App. Every Moment.', filePath: 'src/components/video/video_scenes/Scene4.tsx' },
 };
 
 const PROGRESS_TICK_MS = 60;

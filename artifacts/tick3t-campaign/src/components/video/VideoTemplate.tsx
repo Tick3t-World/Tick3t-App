@@ -10,10 +10,10 @@ import { useEffect, useRef, type ComponentType } from 'react';
 import { Scene1, Scene2, Scene3, Scene4 } from './video_scenes';
 
 export const SCENE_DURATIONS = {
-  scene1: 4500,
-  scene2: 4500,
-  scene3: 6000,
-  scene4: 5000,
+  scene1: 3500,
+  scene2: 3500,
+  scene3: 3500,
+  scene4: 4500,
 };
 
 const VIDEO_ASPECT_RATIO: VideoAspectRatio = '9:16';
@@ -53,8 +53,37 @@ export default function VideoTemplate({
   const SceneComponent = SCENE_COMPONENTS[baseSceneKey];
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastSceneKeyRef = useRef<string | null>(null);
+  const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
+  const lastVideoSceneKeyRef = useRef<string | null>(null);
 
   useEffect(() => onSceneChange?.(currentSceneKey), [currentSceneKey, onSceneChange]);
+  
+  useEffect(() => {
+    const isNewScene = lastVideoSceneKeyRef.current !== currentSceneKey;
+    if (isNewScene) {
+      lastVideoSceneKeyRef.current = currentSceneKey;
+    }
+
+    videoRefs.current.forEach((video, idx) => {
+      if (!video) return;
+      if (idx === sceneIndex) {
+        if (isNewScene) {
+          video.currentTime = 0;
+        }
+        if (!paused) {
+          video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      } else {
+        video.pause();
+        if (isNewScene || video.currentTime !== 0) {
+          video.currentTime = 0;
+        }
+      }
+    });
+  }, [sceneIndex, currentSceneKey, paused]);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -81,55 +110,73 @@ export default function VideoTemplate({
       >
       {/* PERSISTENT LAYERS - Cross Scene Continuity */}
       
-      {/* Base noise and dark bg */}
-      <div className="noise-overlay z-0" />
+      {/* Background Videos with Match Cuts */}
+      <motion.div
+        className="absolute inset-0 z-0 bg-black"
+        initial={false}
+      >
+        <motion.div
+          className="absolute inset-0"
+          animate={{ opacity: sceneIndex === 0 ? 1 : 0 }}
+          transition={{ duration: 0.6 }}
+        >
+          <img src={`${import.meta.env.BASE_URL}images/discover-poster.jpg`} className="absolute inset-0 w-full h-full object-cover" alt="" />
+          <video 
+            ref={(el) => { videoRefs.current[0] = el; }}
+            src={`${import.meta.env.BASE_URL}videos/discover.mp4`}
+            poster={`${import.meta.env.BASE_URL}images/discover-poster.jpg`}
+            className="absolute inset-0 w-full h-full object-cover"
+            muted loop playsInline
+          />
+        </motion.div>
+        <motion.div
+          className="absolute inset-0"
+          animate={{ opacity: sceneIndex === 1 ? 1 : 0 }}
+          transition={{ duration: 0.6 }}
+        >
+          <img src={`${import.meta.env.BASE_URL}images/friends-poster.jpg`} className="absolute inset-0 w-full h-full object-cover" alt="" />
+          <video 
+            ref={(el) => { videoRefs.current[1] = el; }}
+            src={`${import.meta.env.BASE_URL}videos/friends.mp4`}
+            poster={`${import.meta.env.BASE_URL}images/friends-poster.jpg`}
+            className="absolute inset-0 w-full h-full object-cover"
+            muted loop playsInline
+          />
+        </motion.div>
+        <motion.div
+          className="absolute inset-0"
+          animate={{ opacity: sceneIndex === 2 ? 1 : 0 }}
+          transition={{ duration: 0.6 }}
+        >
+          <img src={`${import.meta.env.BASE_URL}images/scan-poster.jpg`} className="absolute inset-0 w-full h-full object-cover" alt="" />
+          <video 
+            ref={(el) => { videoRefs.current[2] = el; }}
+            src={`${import.meta.env.BASE_URL}videos/scan.mp4`}
+            poster={`${import.meta.env.BASE_URL}images/scan-poster.jpg`}
+            className="absolute inset-0 w-full h-full object-cover"
+            muted loop playsInline
+          />
+        </motion.div>
+        <motion.div
+          className="absolute inset-0"
+          animate={{ opacity: sceneIndex === 3 ? 1 : 0 }}
+          transition={{ duration: 0.6 }}
+        >
+          <img src={`${import.meta.env.BASE_URL}images/celebrate-poster.jpg`} className="absolute inset-0 w-full h-full object-cover" alt="" />
+          <video 
+            ref={(el) => { videoRefs.current[3] = el; }}
+            src={`${import.meta.env.BASE_URL}videos/celebrate.mp4`}
+            poster={`${import.meta.env.BASE_URL}images/celebrate-poster.jpg`}
+            className="absolute inset-0 w-full h-full object-cover"
+            muted loop playsInline
+          />
+        </motion.div>
+        {/* Dark overlay for text readability */}
+        <div className="absolute inset-0 bg-black/40" />
+      </motion.div>
       
-      {/* Abstract Tech Background (Visible in Scene 1 and 3) */}
-      <motion.div
-        className="absolute inset-0 z-0 mix-blend-screen"
-        initial={false}
-        animate={{
-          opacity: sceneIndex === 0 ? 0.3 : sceneIndex === 2 ? 0.1 : 0,
-          scale: sceneIndex === 0 ? 1 : 1.1,
-          rotate: sceneIndex === 2 ? 5 : 0
-        }}
-        transition={{ duration: 4.5, ease: "easeOut" }}
-      >
-        <img 
-          src={`${import.meta.env.BASE_URL}images/abstract-tech.jpg`}
-          className="w-full h-full object-cover"
-          alt="Abstract tech"
-        />
-      </motion.div>
-
-      {/* Concert Crowd Background (Visible in Scene 2) */}
-      <motion.div
-        className="absolute inset-0 z-0 mix-blend-screen"
-        initial={false}
-        animate={{
-          opacity: sceneIndex === 1 ? 0.4 : 0,
-          scale: sceneIndex === 1 ? 1.1 : 1,
-          filter: sceneIndex === 1 ? "blur(4px)" : "blur(0px)"
-        }}
-        transition={{ duration: 5, ease: "easeOut" }}
-      >
-        <img 
-          src={`${import.meta.env.BASE_URL}images/concert-crowd.jpg`}
-          alt="Concert Crowd"
-          className="w-full h-full object-cover"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-bg-dark via-transparent to-bg-dark opacity-80" />
-      </motion.div>
-
-      {/* Green Burst Effect (Visible in Scene 4) */}
-      <motion.div
-        className="absolute inset-0 z-0 bg-gradient-to-br from-primary to-accent"
-        initial={false}
-        animate={{
-          opacity: sceneIndex === 3 ? 0.95 : 0,
-        }}
-        transition={{ duration: 1 }}
-      />
+      {/* Base noise */}
+      <div className="noise-overlay z-0 mix-blend-overlay opacity-30" />
 
       {/* SCENE SPECIFIC CONTENT */}
       <AnimatePresence mode="popLayout">
