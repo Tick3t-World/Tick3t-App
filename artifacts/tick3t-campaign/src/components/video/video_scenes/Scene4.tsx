@@ -52,7 +52,7 @@ export function Scene4() {
               <img 
                 src={`${import.meta.env.BASE_URL}images/tick3t-wordmark.png`}
                 alt="Tick3t"
-                className="w-full h-full object-contain brightness-0 invert drop-shadow-md"
+                className="w-full h-full object-contain drop-shadow-md"
               />
             </motion.div>
 
