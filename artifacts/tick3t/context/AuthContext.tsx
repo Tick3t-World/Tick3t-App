@@ -1,6 +1,35 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { setBaseUrl, setAuthTokenGetter } from '@workspace/api-client-react';
+
+const API = 'https://api.tick3t.club';
+type Tokens = {accessToken: string; refreshToken: string};
+type ServerUser = {id: string; email: string; profile?: {displayName?: string; avatarUrl?: string}};
+let tokens: Tokens | null = null;
+let renewal: Promise<Tokens> | null = null;
+async function request<T>(path: string, body?: object): Promise<T> {
+  const response = await fetch(API + path, {method: body ? 'POST' : 'GET', headers: {...(body ? {'Content-Type':'application/json'} : {}), ...(tokens ? {Authorization:'Bearer '+tokens.accessToken} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+  if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Request failed'); }
+  return response.json();
+}
+setBaseUrl('https://tick3t.club');
+setAuthTokenGetter(async () => {
+  const current = tokens;
+  if (!current) return null;
+  // Refresh on a conservative interval without depending on native base64 decoding.
+  if (Date.now() < renewAt) return current.accessToken;
+  if (!renewal) renewal = request<Tokens>('/auth/refresh', {refreshToken:current.refreshToken}).then(next => {
+    if (tokens !== current) throw new Error('Session changed');
+    tokens = next; renewAt = Date.now() + 10*60*1000; return next;
+  }).finally(() => {renewal = null;});
+  return (await renewal).accessToken;
+});
+let renewAt = 0;
+function mapUser(u: ServerUser): AuthUser {
+  return {id:u.id,email:u.email,name:u.profile?.displayName || u.email,avatar:u.profile?.avatarUrl};
+}
+
 const AUTH_KEY = 'tick3t.auth.user';
 
 export interface AuthUser {
@@ -33,43 +62,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    AsyncStorage.getItem(AUTH_KEY).then(raw => {
-      if (raw) setUser(JSON.parse(raw));
-      setIsLoading(false);
-    });
+    AsyncStorage.removeItem(AUTH_KEY).catch(() => {}).finally(() => setIsLoading(false));
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
-    // Mock auth — any valid-looking email + min 6 char password works
-    if (!email.includes('@')) throw new Error('Please enter a valid email address.');
-    if (password.length < 6) throw new Error('Password must be at least 6 characters.');
-
-    const newUser: AuthUser = {
-      id: `user-${Date.now()}`,
-      name: email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-      email,
-    };
-    await AsyncStorage.setItem(AUTH_KEY, JSON.stringify(newUser));
-    setUser(newUser);
+    const result = await request<Tokens & {user:ServerUser}>('/auth/login', {email,password});
+    tokens = {accessToken:result.accessToken,refreshToken:result.refreshToken};
+    renewAt = Date.now() + 10*60*1000;
+    setUser(mapUser(result.user));
   }, []);
 
   const signUp = useCallback(async (name: string, email: string, password: string) => {
-    if (!name.trim()) throw new Error('Please enter your name.');
-    if (!email.includes('@')) throw new Error('Please enter a valid email address.');
-    if (password.length < 6) throw new Error('Password must be at least 6 characters.');
-
-    const newUser: AuthUser = {
-      id: `user-${Date.now()}`,
-      name: name.trim(),
-      email,
-    };
-    await AsyncStorage.setItem(AUTH_KEY, JSON.stringify(newUser));
-    setUser(newUser);
+    const result = await request<Tokens & {user:ServerUser}>('/auth/register', {displayName:name,email,password,role:'user'});
+    tokens = {accessToken:result.accessToken,refreshToken:result.refreshToken};
+    renewAt = Date.now() + 10*60*1000;
+    setUser(mapUser(result.user));
   }, []);
 
   const signOut = useCallback(async () => {
-    await AsyncStorage.removeItem(AUTH_KEY);
-    setUser(null);
+    try {
+      if (renewal) await renewal.catch(() => {});
+      if (tokens) await request('/auth/logout', {refreshToken:tokens.refreshToken});
+    } finally {
+      tokens = null; renewAt = 0;
+      await AsyncStorage.removeItem(AUTH_KEY);
+      setUser(null);
+    }
   }, []);
 
   return (
