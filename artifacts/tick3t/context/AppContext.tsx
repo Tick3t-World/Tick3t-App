@@ -698,166 +698,28 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
 
   const purchaseTicket = useCallback(async (event: Event, tierId: string, quantity: number): Promise<PurchasedTicket> => {
-    const tier = event.tiers.find(t => t.id === tierId)!;
-    const ticket: PurchasedTicket = {
-      id: Date.now().toString(),
-      eventId: event.id,
-      eventTitle: event.title,
-      eventDate: event.date,
-      eventTime: event.time,
-      eventLocation: event.location,
-      eventImage: event.image,
-      tierName: tier.name,
-      tierPrice: tier.price,
-      quantity,
-      totalPaid: tier.price * quantity,
-      purchasedAt: new Date().toISOString(),
-      keyCode: `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${event.id}`,
-      holderName: user.name,
-      status: 'upcoming',
-      isNFT: true,
-        category: 'concert',
-    };
-    const updated = [...tickets, ticket];
-    setTickets(updated);
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updated));
-    return ticket;
-  }, [tickets, user]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const purchaseMarketplaceTicket = useCallback(async (listing: MarketplaceListing): Promise<PurchasedTicket> => {
-    if (listing.ticketId) throw new Error('You cannot purchase your own listing.');
-    const vaultCategory = normalizeVaultCategory(listing.vaultCategory);
-    const ticket: PurchasedTicket = {
-      id: Date.now().toString(),
-      eventId: listing.eventId,
-      eventTitle: listing.eventTitle,
-      eventDate: listing.eventDate,
-      eventTime: '',
-      eventLocation: listing.eventLocation,
-      eventImage: listing.eventImage,
-      tierName: listing.tierName,
-      tierPrice: listing.resalePrice,
-      quantity: listing.quantity,
-      totalPaid: listing.resalePrice * listing.quantity,
-      purchasedAt: new Date().toISOString(),
-      keyCode: listing.vaultAsset?.keyCode ?? `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${listing.eventId}`,
-      holderName: user?.name ?? 'Guest',
-      status: 'upcoming',
-      isNFT: listing.vaultAsset?.isNFT ?? true,
-      category: vaultCategory,
-      description: listing.vaultAsset?.description,
-      issuer: listing.vaultAsset?.issuer,
-      expiresAt: listing.vaultAsset?.expiresAt,
-      serialNumber: listing.vaultAsset?.serialNumber,
-    };
-    const updatedTickets = [...tickets, ticket];
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updatedTickets));
-
-    // Remove listing, update listedIds if it was a user listing
-    const updatedMarket = marketplace.filter(l => l.id !== listing.id);
-    const updatedIds = new Set(listedTicketIds);
-    if (listing.ticketId) updatedIds.delete(listing.ticketId);
-    await persistMarketplace(updatedMarket, updatedIds);
-
-    setTickets(updatedTickets);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    return ticket;
-  }, [tickets, user, marketplace, listedTicketIds, persistMarketplace]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
-    if (!canResellVaultCategory(ticket.category)) {
-      throw new Error('This Vault item cannot be listed for resale.');
-    }
-    // Resolve category from events
-    const event = MOCK_EVENTS.find(e => e.id === ticket.eventId);
-    const listing: MarketplaceListing = {
-      id: `user-${Date.now()}`,
-      eventId: ticket.eventId,
-      eventTitle: ticket.eventTitle,
-      eventDate: ticket.eventDate,
-      eventLocation: ticket.eventLocation,
-      eventImage: ticket.eventImage,
-      eventCategory: normalizeVaultCategory(ticket.category) === 'username'
-        ? 'Username'
-        : (event?.category as EventCategory) ?? 'Music Festival',
-      tierName: ticket.tierName,
-      originalPrice: ticket.tierPrice,
-      resalePrice,
-      seller: user?.name ?? 'You',
-      sellerVerified: user?.isVerified ?? false,
-      quantity: ticket.quantity,
-      listed: 'Just now',
-      ticketId: ticket.id,
-      vaultCategory: normalizeVaultCategory(ticket.category),
-      vaultAsset: {
-        description: ticket.description,
-        issuer: ticket.issuer,
-        expiresAt: ticket.expiresAt,
-        serialNumber: ticket.serialNumber,
-        isNFT: ticket.isNFT,
-        keyCode: ticket.keyCode,
-      },
-    };
-    const updatedMarket = [listing, ...marketplace];
-    const updatedIds = new Set([...listedTicketIds, ticket.id]);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    await persistMarketplace(updatedMarket, updatedIds);
-  }, [user, marketplace, listedTicketIds, persistMarketplace]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const cancelListing = useCallback(async (listingId: string) => {
-    const listing = marketplace.find(l => l.id === listingId);
-    const updatedMarket = marketplace.filter(l => l.id !== listingId);
-    const updatedIds = new Set(listedTicketIds);
-    if (listing?.ticketId) updatedIds.delete(listing.ticketId);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    await persistMarketplace(updatedMarket, updatedIds);
-  }, [marketplace, listedTicketIds, persistMarketplace]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const completeMarketplaceSale = useCallback(async (listingId: string) => {
-    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
-    const listing = marketplace.find(item => item.id === listingId);
-    if (!listing?.ticketId) throw new Error('Only your own active listing can be completed.');
-    const proceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
-    const nextTickets = tickets.filter(item => item.id !== listing.ticketId);
-    const nextMarketplace = marketplace.filter(item => item.id !== listingId);
-    const nextListedIds = new Set(listedTicketIds);
-    nextListedIds.delete(listing.ticketId);
-    const nextBalance = Math.round((resaleBalance + proceeds) * 100) / 100;
-    await AsyncStorage.multiSet([
-      [TICKETS_KEY, JSON.stringify(nextTickets)],
-      [MARKETPLACE_KEY, JSON.stringify(nextMarketplace)],
-      [LISTED_IDS_KEY, JSON.stringify([...nextListedIds])],
-      [RESALE_BALANCE_KEY, String(nextBalance)],
-    ]);
-    setTickets(nextTickets);
-    setMarketplace(nextMarketplace);
-    setListedTicketIds(nextListedIds);
-    setResaleBalance(nextBalance);
-    return proceeds;
-  }, [vaultBalanceHydrated, marketplace, tickets, listedTicketIds, resaleBalance]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const transferTicket = useCallback(async (ticketId: string) => {
-    const ticket = tickets.find(item => item.id === ticketId);
-    if (!ticket || normalizeVaultCategory(ticket.category) !== 'concert') {
-      throw new Error('Only event tickets can be transferred.');
-    }
-    // Remove ticket from vault; if listed, also remove that listing
-    const listing = marketplace.find(l => l.ticketId === ticketId);
-    const updatedTickets = tickets.filter(t => t.id !== ticketId);
-    setTickets(updatedTickets);
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updatedTickets));
-    if (listing) {
-      const updatedMarket = marketplace.filter(l => l.id !== listing.id);
-      const updatedIds = new Set(listedTicketIds);
-      updatedIds.delete(ticketId);
-      setMarketplace(updatedMarket);
-      setListedTicketIds(updatedIds);
-      await persistMarketplace(updatedMarket, updatedIds);
-    }
-  }, [tickets, marketplace, listedTicketIds, persistMarketplace]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const getTicketById = useCallback((id: string) => tickets.find(t => t.id === id), [tickets]);
   const getEventById = useCallback((id: string) => MOCK_EVENTS.find(e => e.id === id), []);
@@ -973,14 +835,8 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
 
   const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
-    const normalizedDetails = payoutDetails.trim();
-    if (!normalizedDetails) throw new Error('Payout details are required.');
-    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
-
-    const nextBalance = calculateBalanceAfterWithdrawal(resaleBalance, amount);
-    await AsyncStorage.setItem(RESALE_BALANCE_KEY, String(nextBalance));
-    setResaleBalance(nextBalance);
-  }, [resaleBalance, vaultBalanceHydrated]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const toggleFollowOrganizer = useCallback((organizerName: string) => {
     setFollowedOrganizers(prev => {
