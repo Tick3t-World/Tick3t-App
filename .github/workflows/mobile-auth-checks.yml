@@ -23,5 +23,6 @@ jobs:
           name: mobile-pnpm-lock
           path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck:libs
       - run: pnpm --filter @workspace/tick3t run typecheck
       - run: pnpm --filter @workspace/tick3t run test
