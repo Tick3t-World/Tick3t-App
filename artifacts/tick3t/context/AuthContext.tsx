@@ -35,6 +35,20 @@ setAuthTokenGetter(async () => {
   }).finally(() => {renewal = null;});
   return (await renewal).accessToken;
 });
+export async function authenticatedGet<T>(path: string): Promise<T> {
+  const current = tokens;
+  if (!current) throw new Error('Sign in first');
+  if (Date.now() >= renewAt) {
+    if (!renewal) renewal = request<Tokens>('/auth/refresh', {refreshToken:current.refreshToken}).then(async next => {
+      if (tokens !== current) throw new Error('Session changed');
+      await saveRefresh(next.refreshToken);
+      tokens = next; renewAt = Date.now() + 10*60*1000; return next;
+    }).finally(() => {renewal = null;});
+    await renewal;
+  }
+  if (!tokens) throw new Error('Session ended');
+  return request<T>(path);
+}
 let renewAt = 0;
 function mapUser(u: ServerUser): AuthUser {
   return {id:u.id,email:u.email,name:u.profile?.displayName || u.email,avatar:u.profile?.avatarUrl};
