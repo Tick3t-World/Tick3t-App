@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from './AuthContext';
+import DeviceStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
 import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
 import {
@@ -562,7 +563,19 @@ const AppContext = createContext<AppContextValue | null>(null);
 // ── Provider ──────────────────────────────────────────────────────────────────
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [tickets, setTickets] = useState<PurchasedTicket[]>(INITIAL_VAULT_ITEMS);
+  const {user, isLoading} = useAuth();
+  if (isLoading) return null;
+  return <AccountAppProvider key={user ? 'account:'+user.id : 'guest'} identity={user}>{children}</AccountAppProvider>;
+}
+
+function AccountAppProvider({ children, identity }: { children: React.ReactNode; identity: ReturnType<typeof useAuth>['user'] }) {
+  const prefix = 'tick3t.scoped.v1.' + (identity ? 'account.' + encodeURIComponent(identity.id) : 'guest') + '.';
+  const AsyncStorage = React.useMemo(() => ({
+    getItem: (key: string) => DeviceStorage.getItem(prefix + key),
+    setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
+    multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
+  }), [prefix]);
+  const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
   const [marketplace, setMarketplace] = useState<MarketplaceListing[]>(INITIAL_MARKETPLACE);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
   const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
@@ -571,17 +584,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
   const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
   const [joinedPools, setJoinedPools] = useState<Set<string>>(new Set());
-  const [notifications, setNotifications] = useState<AppNotification[]>(SEED_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(new Set());
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   // IDs optimistically hidden during the undo window in NotificationCenter
   const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
-  const [resaleBalance, setResaleBalance] = useState(INITIAL_RESALE_BALANCE);
+  const [resaleBalance, setResaleBalance] = useState(0);
   const [vaultBalanceHydrated, setVaultBalanceHydrated] = useState(false);
   const [user, setUser] = useState<User>({
-    id: '1',
-    name: 'Guest User',
-    email: 'guest@tick3t.com',
+    id: identity?.id ?? 'guest',
+    name: identity?.name ?? 'Guest User',
+    email: identity?.email ?? '',
     role: 'user',
     isVerified: false,
   });
@@ -594,7 +607,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]).then(async ([raw, migrationFlag]) => {
       try {
         const stored: PurchasedTicket[] | null = raw === null ? null : JSON.parse(raw);
-        const hydration = prepareVaultHydration(stored, INITIAL_VAULT_ITEMS, migrationFlag === 'complete');
+        const hydration = prepareVaultHydration(stored, [], migrationFlag === 'complete');
         setTickets(hydration.items);
         if (hydration.shouldPersist) {
           await AsyncStorage.multiSet([
@@ -605,7 +618,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch { /* ignore corrupt data */ }
     });
     AsyncStorage.getItem(USER_KEY).then(raw => {
-      if (raw) setUser(JSON.parse(raw));
+      if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
     });
     AsyncStorage.getItem(MARKETPLACE_KEY).then(raw => {
       if (raw) {
