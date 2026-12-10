@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { useAuth } from './AuthContext';
+import { useAuth, authenticatedGet } from './AuthContext';
 import DeviceStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
 import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
@@ -601,22 +601,22 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
 
   // Restore persisted state on mount
   useEffect(() => {
-    Promise.all([
-      AsyncStorage.getItem(TICKETS_KEY),
-      AsyncStorage.getItem(VAULT_SEED_MIGRATION_KEY),
-    ]).then(async ([raw, migrationFlag]) => {
-      try {
-        const stored: PurchasedTicket[] | null = raw === null ? null : JSON.parse(raw);
-        const hydration = prepareVaultHydration(stored, [], migrationFlag === 'complete');
-        setTickets(hydration.items);
-        if (hydration.shouldPersist) {
-          await AsyncStorage.multiSet([
-            [TICKETS_KEY, JSON.stringify(hydration.items)],
-            [VAULT_SEED_MIGRATION_KEY, 'complete'],
-          ]);
+    let active = true;
+    if (identity) {
+      (async () => {
+        const owned: PurchasedTicket[] = [];
+        for (let page = 1; ; page++) {
+          const result = await authenticatedGet<{tickets: Array<Partial<PurchasedTicket> & {id:string; vaultStatus: PurchasedTicket['status']; status: string}>; pagination: {totalPages:number}}>('/tickets/vault?limit=100&page='+page);
+          for (const row of result.tickets) {
+            if (row.status === 'transferred') continue;
+            owned.push({...row, status:row.vaultStatus, quantity:1, totalPaid:0, keyCode:'', eventId:row.eventId ?? '', eventTitle:row.eventTitle ?? '', eventDate:row.eventDate ?? '', eventTime:row.eventTime ?? '', eventLocation:row.eventLocation ?? '', eventImage:row.eventImage ?? '', tierName:row.tierName ?? '', tierPrice:row.tierPrice ?? 0, purchasedAt:row.purchasedAt ?? '', holderName:row.holderName ?? '', isNFT:!!row.isNFT} as PurchasedTicket);
+          }
+          if (!active) return;
+          if (page >= result.pagination.totalPages) break;
         }
-      } catch { /* ignore corrupt data */ }
-    });
+        if (active) setTickets(owned);
+      })().catch(() => { if (active) setTickets([]); });
+    }
     AsyncStorage.getItem(USER_KEY).then(raw => {
       if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
     });
@@ -689,6 +689,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         if (Number.isFinite(storedBalance) && storedBalance >= 0) setResaleBalance(storedBalance);
       }
     }).finally(() => setVaultBalanceHydrated(true));
+    return () => { active = false; };
   }, []);
 
   // Helper: persist marketplace + listedIds together
