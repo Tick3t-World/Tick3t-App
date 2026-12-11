@@ -79,7 +79,7 @@ export default function GiftCardsScreen() {
 
   const [walletView,setWalletView]=useState('received');
   const emailValid=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim());
-  const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount)>0&&Number.isFinite(Number(amount));
+  const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount) >= 1 && Number(amount) <= 1000 &&Number.isFinite(Number(amount));
   const field=[styles.field,{backgroundColor:C.background,borderColor:C.border,color:C.text}];
   const panel=[styles.panel,{backgroundColor:C.card,borderColor:C.border}];
   const label={color:C.text,fontWeight:'600' as const};
@@ -105,7 +105,7 @@ export default function GiftCardsScreen() {
           <Text style={label}>Gift type</Text>
           <View style={styles.row}>{[{id:'universal',name:'Tick3t gift card'},{id:'organizer',name:'Organizer gift card'},{id:'event',name:'Gift an event'}].map(t=>chip(t.name,scope===t.id,()=>{setScope(t.id);setTarget('');}))}</View>
           {scope!=='universal'&&<View style={{gap:8}}>{!authenticated?<Text style={muted}>Sign in with your central account to browse gifts.</Text>:catalogue.isPending?<Text style={muted}>Loading catalogue…</Text>:catalogue.isError?chip('Retry catalogue',false,()=>void catalogue.refetch()):options.length?<><Text style={label}>Choose {scope==='event'?'an event':'an organizer'}</Text>{options.map(o=><Pressable key={o.id} accessibilityRole="button" accessibilityState={{selected:target===o.id}} onPress={()=>setTarget(o.id)} style={[styles.chip,{borderColor:target===o.id?C.primary:C.border}]}><Text style={label}>{o.name}</Text></Pressable>)}</>:<Text style={muted}>No upcoming options found.</Text>}<Text style={muted}>Catalogue preview only. Restricted gift purchases are not yet available.</Text></View>}
-          <Text style={label}>Amount (USD)</Text>
+          <Text style={label}>Amount (USD)</Text><Text style={muted}>Choose an amount from $1 to $1,000.</Text>
           <View style={styles.row}>{[10,25,50,100].map(n=>chip('$'+n,amount===String(n),()=>setAmount(String(n))))}</View>
           <TextInput accessibilityLabel="Amount in USD" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} style={field}/>
           <Text style={label}>Recipient email</Text>
