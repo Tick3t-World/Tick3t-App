@@ -9,6 +9,7 @@ import { Colors } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
 import { useApp, MOCK_ORGANIZERS } from '@/context/AppContext';
 import { getAvailabilityPercent } from '@/utils/format';
+import GiftCheckoutPreview from '@/components/GiftCheckoutPreview';
 
 export default function EventDetailScreen() {
   const C = Colors.dark;
@@ -414,7 +415,9 @@ export default function EventDetailScreen() {
                 ))}
               </View>
 
-              {/* ── Quantity picker ───────────────── */}
+              <GiftCheckoutPreview eventId={event.id} ticketTierId={tier.id} quantity={quantity} />
+
+              {/* Quantity picker */}
               <View style={styles.section}>
                 <Text style={[styles.sectionTitle, { color: C.text }]}>Quantity</Text>
                 <View style={styles.quantityRow}>
