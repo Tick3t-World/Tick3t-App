@@ -12,3 +12,9 @@ export async function clearCheckoutKey(userId:string,scope:string){
  const slot='tick3t:retail-checkout:'+encodeURIComponent(userId)+':'+encodeURIComponent(scope);
  await AsyncStorage.removeItem(slot);
 }
+
+export async function existingCheckoutKey(userId:string,scope:string){
+ const slot='tick3t:retail-checkout:'+encodeURIComponent(userId)+':'+encodeURIComponent(scope);
+ const key=await AsyncStorage.getItem(slot);
+ return key&&/^[a-zA-Z0-9_-]{16,128}$/.test(key)?key:null;
+}
