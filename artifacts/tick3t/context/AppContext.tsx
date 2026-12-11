@@ -606,7 +606,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       (async () => {
         const owned: PurchasedTicket[] = [];
         for (let page = 1; ; page++) {
-          const result = await authenticatedGet<{tickets: Array<Partial<PurchasedTicket> & {id:string; vaultStatus: PurchasedTicket['status']; status: string}>; pagination: {totalPages:number}}>('/tickets/vault?limit=100&page='+page);
+          const result = await authenticatedGet<{tickets: Array<Omit<Partial<PurchasedTicket>, 'status'> & {id:string; vaultStatus: PurchasedTicket['status']; status: string}>; pagination: {totalPages:number}}>('/tickets/vault?limit=100&page='+page);
           for (const row of result.tickets) {
             if (row.status === 'transferred') continue;
             owned.push({...row, status:row.vaultStatus, quantity:1, totalPaid:0, keyCode:'', eventId:row.eventId ?? '', eventTitle:row.eventTitle ?? '', eventDate:row.eventDate ?? '', eventTime:row.eventTime ?? '', eventLocation:row.eventLocation ?? '', eventImage:row.eventImage ?? '', tierName:row.tierName ?? '', tierPrice:row.tierPrice ?? 0, purchasedAt:row.purchasedAt ?? '', holderName:row.holderName ?? '', isNFT:!!row.isNFT} as PurchasedTicket);
