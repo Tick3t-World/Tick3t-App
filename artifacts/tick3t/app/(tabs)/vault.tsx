@@ -951,6 +951,11 @@ export default function VaultScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
+      <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/gift-cards', params: { section: 'wallet' } })} style={{ marginHorizontal: 16, marginTop: 8, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Ionicons name="gift-outline" size={22} color={C.primary} />
+        <Text style={{ flex: 1, color: C.text, fontWeight: '700' }}>Gift Cards & Vouchers</Text>
+        <Ionicons name="chevron-forward" size={18} color={C.textSecondary} />
+      </Pressable>
       {/* Header */}
       <View style={styles.header}>
         <View>
