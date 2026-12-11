@@ -1,3 +1,4 @@
+import MultiStoreGift from '@/components/MultiStoreGift';
 import RetailGiftCatalogue from '@/components/RetailGiftCatalogue';
 import React, { useState, useRef } from 'react';
 import VoucherPreview from '@/components/VoucherPreview';
@@ -18,7 +19,7 @@ export default function GiftCardsScreen() {
   const {colors:C}=useTheme();
   const router=useRouter();
   const { section } = useLocalSearchParams<{ section?: string }>();
-  const [tab,setTab]=useState(section === 'wallet' || section === 'redeem' || section === 'retail' ? section : 'gift');
+  const [tab,setTab]=useState(section === 'wallet' || section === 'redeem' || section === 'retail' || section === 'multi-store' ? section : 'gift');
   const {user,isLoading}=useAuth();
   const authenticated=!!user && !user.id.startsWith('user-');
   const wallet=useQuery({queryKey:['gift-wallet',user?.id],queryFn:()=>giftApi<{received:Gift[];sent:Gift[]}>('/wallet'),enabled:authenticated&&tab==='wallet',retry:false,gcTime:0});
@@ -94,8 +95,9 @@ export default function GiftCardsScreen() {
       <Text style={{color:C.primary,fontWeight:'700',letterSpacing:2,fontSize:12}}>TICK3T GIFTING</Text>
       <Text style={[styles.title,{color:C.text}]}>Give an experience.</Text>
       <Text style={muted}>Personalise a digital gift card, manage your gifts or redeem a voucher.</Text>
-      <View style={styles.row}>{chip('Shop stores',tab==='retail',()=>setTab('retail'))}{chip('Send a gift',tab==='gift',()=>setTab('gift'))}{chip('My gift cards',tab==='wallet',()=>setTab('wallet'))}{chip('Redeem',tab==='redeem',()=>setTab('redeem'))}</View>
+      <View style={styles.row}>{chip('Shop stores',tab==='retail',()=>setTab('retail'))}{chip('Multi-store gift',tab==='multi-store',()=>setTab('multi-store'))}{chip('Send a gift',tab==='gift',()=>setTab('gift'))}{chip('My gift cards',tab==='wallet',()=>setTab('wallet'))}{chip('Redeem',tab==='redeem',()=>setTab('redeem'))}</View>
       {tab==='retail'&&<RetailGiftCatalogue/>}
+      {tab==='multi-store'&&<MultiStoreGift/>}
       {tab==='gift'&&<>
         <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
           <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:'#fff',fontSize:25,fontWeight:'900'}}>Tick3t</Text><Ionicons name="gift-outline" size={30} color="#fff"/></View>
