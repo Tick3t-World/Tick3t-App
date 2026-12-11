@@ -1,3 +1,4 @@
+import RetailOrderHistory from '@/components/RetailOrderHistory';
 import RetailVoucherWallet from '@/components/RetailVoucherWallet';
 import {Image as BrandedImage} from 'react-native';
 import RetailPresentation from '@/components/RetailPresentation';
@@ -103,6 +104,7 @@ export default function GiftCardsScreen() {
       {tab==='retail'&&<RetailGiftCatalogue/>}
       {tab==='wallet'&&<RetailPaymentRequests/>}
       {tab==='wallet'&&<RetailVoucherWallet/>}
+{tab==='wallet'&&<RetailOrderHistory/>}
       {tab==='multi-store'&&<MultiStoreGift/>}
       {tab==='gift'&&<>
         <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
