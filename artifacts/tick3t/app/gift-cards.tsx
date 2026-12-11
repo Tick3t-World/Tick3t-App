@@ -2,14 +2,15 @@ import React, { useState } from 'react';
 import { View, Text, ScrollView, Pressable, TextInput, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 
 const designs = [{name:'Signature',color:'#3730A3'},{name:'Celebrate',color:'#9D174D'},{name:'Night out',color:'#115E59'}];
 export default function GiftCardsScreen() {
   const {colors:C}=useTheme();
   const router=useRouter();
-  const [tab,setTab]=useState('gift');
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const [tab,setTab]=useState(section === 'wallet' || section === 'redeem' ? section : 'gift');
   const [design,setDesign]=useState(0);
   const [amount,setAmount]=useState('25');
   const [recipient,setRecipient]=useState('');
