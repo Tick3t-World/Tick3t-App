@@ -18,6 +18,7 @@ export default function GiftCardsScreen() {
   const [message,setMessage]=useState('');
   const [code,setCode]=useState('');
   const [review,setReview]=useState(false);
+  const [walletView,setWalletView]=useState('received');
   const emailValid=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim());
   const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount)>0&&Number.isFinite(Number(amount));
   const field=[styles.field,{backgroundColor:C.background,borderColor:C.border,color:C.text}];
@@ -58,8 +59,8 @@ export default function GiftCardsScreen() {
           <Text style={muted}>Purchases are unavailable until secure gift card payments are connected. No payment will be taken.</Text>
         </View>
       </>}
-      {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><Text style={muted}>Balances and transaction history are currently unavailable. No balance has been estimated.</Text>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
-      {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/>{disabledAction('Redeem code')}<Text style={muted}>Redemption is unavailable until secure code verification is connected.</Text></View>}
+      {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><View style={styles.row}>{[{id:'received',name:'Received'},{id:'sent',name:'Sent'},{id:'history',name:'Activity'}].map(v=>chip(v.name,walletView===v.id,()=>setWalletView(v.id)))}</View><View style={panel}><Text style={label}>{walletView==='received'?'Available balances':walletView==='sent'?'Gifts you have sent':'Transaction history'}</Text><Text style={muted}>Account records are unavailable. No balances or transactions have been estimated.</Text></View>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
+      {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/><Text style={muted}>Enter the code exactly as supplied. Gift cards and promotional vouchers may have different eligibility rules.</Text>{disabledAction('Redeem code')}<Text style={muted}>Redemption is unavailable until secure code verification is connected.</Text></View>}
       <Text style={muted}>Gift balances and redemption must be verified by Tick3t.</Text>
     </ScrollView></KeyboardAvoidingView>
   </SafeAreaView>;
