@@ -23,3 +23,9 @@ jobs:
       - run: pnpm run typecheck:libs
       - run: pnpm --filter @workspace/tick3t run typecheck
       - run: pnpm --filter @workspace/tick3t run test
+      - name: Verify Android and iOS JavaScript bundles
+        working-directory: artifacts/tick3t
+        env:
+          CI: '1'
+          EXPO_PUBLIC_DOMAIN: localhost
+        run: pnpm exec expo export --platform android --platform ios --output-dir /tmp/tick3t-gift-export
