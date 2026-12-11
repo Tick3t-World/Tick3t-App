@@ -1,4 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { customFetch } from '@workspace/api-client-react';
+import { useAuth } from '@/context/AuthContext';
+type Gift = { id:string; currency:string; originalMinor:number; balanceMinor?:number; design:string; recipientEmail?:string; expiresAt?:string|null; revokedAt?:string|null; entries?:{id:string;deltaMinor:number;kind:string;createdAt:string}[] };
+const money=(minor:number,currency:string)=>currency+' '+(minor/100).toFixed(2);
+const giftApi=<T,>(path:string,body?:object)=>customFetch<T>('https://api.tick3t.club/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 import { View, Text, ScrollView, Pressable, TextInput, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,12 +17,32 @@ export default function GiftCardsScreen() {
   const router=useRouter();
   const { section } = useLocalSearchParams<{ section?: string }>();
   const [tab,setTab]=useState(section === 'wallet' || section === 'redeem' ? section : 'gift');
+  const {user,isLoading}=useAuth();
+  const authenticated=!!user && !user.id.startsWith('user-');
+  const wallet=useQuery({queryKey:['gift-wallet',user?.id],queryFn:()=>giftApi<{received:Gift[];sent:Gift[]}>('/wallet'),enabled:authenticated&&tab==='wallet',retry:false,gcTime:0});
+  const unclaimed=useQuery({queryKey:['gift-unclaimed',user?.id],queryFn:()=>giftApi<{gifts:Gift[]}>('/unclaimed'),enabled:authenticated&&tab==='wallet',retry:false,gcTime:0});
   const [design,setDesign]=useState(0);
   const [scope,setScope]=useState('universal');
   const [amount,setAmount]=useState('25');
   const [recipient,setRecipient]=useState('');
   const [message,setMessage]=useState('');
   const [code,setCode]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [feedback,setFeedback]=useState<{userId:string;text:string}|null>(null);
+  const lock=useRef(false);
+  const current=useRef(user?.id); current.current=user?.id;
+  async function claim(giftId?:string) {
+    if(!authenticated||!user||lock.current||(!giftId&&(code.trim().length<16||code.trim().length>128)))return;
+    const id=user.id;lock.current=true;setBusy(true);setFeedback(null);
+    try {
+      const result=await giftApi<{status:string}>(giftId?'/recover':'/claim',giftId?{giftId}:{code:code.trim()});
+      if(result.status!=='claimed')throw new Error('Not confirmed');
+      if(current.current!==id)return;
+      setCode('');setFeedback({userId:id,text:'Gift claimed. View it in your wallet.'});setTab('wallet');
+      await Promise.all([wallet.refetch(),unclaimed.refetch()]);
+    } catch {if(current.current===id)setFeedback({userId:id,text:'Could not claim gift. Check the code, verify your email or retry.'});}
+    finally {lock.current=false;setBusy(false);}
+  }
   const [review,setReview]=useState(false);
   const [walletView,setWalletView]=useState('received');
   const emailValid=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim());
@@ -59,8 +85,13 @@ export default function GiftCardsScreen() {
           <Text style={muted}>Purchases are unavailable until secure gift card payments are connected. No payment will be taken.</Text>
         </View>
       </>}
-      {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><View style={styles.row}>{[{id:'received',name:'Received'},{id:'sent',name:'Sent'},{id:'history',name:'Activity'}].map(v=>chip(v.name,walletView===v.id,()=>setWalletView(v.id)))}</View><View style={panel}><Text style={label}>{walletView==='received'?'Available balances':walletView==='sent'?'Gifts you have sent':'Transaction history'}</Text><Text style={muted}>Account records are unavailable. No balances or transactions have been estimated.</Text></View>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
-      {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/><Text style={muted}>Enter the code exactly as supplied. Gift cards and promotional vouchers may have different eligibility rules.</Text>{disabledAction('Redeem code')}<Text style={muted}>Redemption is unavailable until secure code verification is connected.</Text></View>}
+      {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><View style={styles.row}>{[{id:'received',name:'Received'},{id:'sent',name:'Sent'},{id:'history',name:'Activity'}].map(v=>chip(v.name,walletView===v.id,()=>setWalletView(v.id)))}</View><View style={panel}><Text style={label}>{walletView==='received'?'Available balances':walletView==='sent'?'Gifts you have sent':'Transaction history'}</Text>{isLoading?<Text style={muted}>Checking session…</Text>:!authenticated?<Text style={muted}>Sign in with your central Tick3t account to view gifts.</Text>:wallet.isPending?<Text style={muted}>Loading gifts…</Text>:wallet.isError?chip('Retry wallet',false,()=>void wallet.refetch()):wallet.data&&<>
+      {walletView==='history'?wallet.data.received.flatMap(g=>(g.entries??[]).map(e=>({...e,currency:g.currency}))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(e=><View key={e.id} style={panel}><Text style={label}>{e.kind} · {money(e.deltaMinor,e.currency)}</Text><Text style={muted}>{new Date(e.createdAt).toLocaleDateString()}</Text></View>):(walletView==='received'?wallet.data.received:wallet.data.sent).map(g=><View key={g.id} style={panel}><Text style={label}>{g.design} · {money(g.balanceMinor??g.originalMinor,g.currency)}</Text>{!!g.recipientEmail&&<Text style={muted}>{g.recipientEmail}</Text>}<Text style={muted}>{g.revokedAt?'Revoked':g.expiresAt&&new Date(g.expiresAt)<=new Date()?'Expired':g.expiresAt?'Valid until '+new Date(g.expiresAt).toLocaleDateString():'No expiry recorded'}</Text></View>)}
+      {(walletView==='history'?wallet.data.received.every(g=>!g.entries?.length):(walletView==='received'?wallet.data.received:wallet.data.sent).length===0)&&<Text style={muted}>No records to display.</Text>}
+      </>}
+      {authenticated&&walletView==='received'&&<><Text style={label}>Unclaimed gifts</Text>{unclaimed.isPending?<Text style={muted}>Loading…</Text>:unclaimed.isError?chip('Retry unclaimed gifts',false,()=>void unclaimed.refetch()):unclaimed.data?.gifts.length?unclaimed.data.gifts.map(g=><View key={g.id} style={panel}><Text style={label}>{g.design} · {money(g.originalMinor,g.currency)}</Text><Pressable disabled={busy} accessibilityRole="button" accessibilityState={{disabled:busy}} onPress={()=>void claim(g.id)}><Text style={{color:C.primary,fontWeight:'700'}}>Claim gift</Text></Pressable></View>):<Text style={muted}>No unclaimed gifts found.</Text>}</>}</View>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
+      {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/><Text style={muted}>Enter the code exactly as supplied. Gift cards and promotional vouchers may have different eligibility rules.</Text><Pressable accessibilityRole="button" disabled={!authenticated||busy||code.trim().length<16||code.trim().length>128} onPress={()=>void claim()} style={[styles.action,{backgroundColor:authenticated&&!busy&&code.trim().length>=16?C.primary:C.surface}]}><Text style={label}>{busy?'Checking…':'Claim gift card'}</Text></Pressable><Text style={muted}>{authenticated?'Promotional voucher redemption is not yet available.':'Sign in with your central Tick3t account to claim gifts.'}</Text></View>}
+      {feedback&&feedback.userId===user?.id&&<Text accessibilityLiveRegion="polite" style={muted}>{feedback.text}</Text>}
       <Text style={muted}>Gift balances and redemption must be verified by Tick3t.</Text>
     </ScrollView></KeyboardAvoidingView>
   </SafeAreaView>;
