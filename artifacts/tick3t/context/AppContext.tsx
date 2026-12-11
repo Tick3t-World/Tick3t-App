@@ -596,7 +596,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     return () => controller.abort();
   }, []);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
-  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>(INITIAL_MARKETPLACE);
+  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
   const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
@@ -640,23 +640,24 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     AsyncStorage.getItem(USER_KEY).then(raw => {
       if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
     });
-    AsyncStorage.getItem(MARKETPLACE_KEY).then(raw => {
-      if (raw) {
-        try {
-          const stored: MarketplaceListing[] = JSON.parse(raw);
-          const seedById = new Map(INITIAL_MARKETPLACE.map(listing => [listing.id, listing]));
-          setMarketplace(stored.map(listing => {
-            const refreshedSeed = seedById.get(listing.id);
-            return refreshedSeed ? { ...listing, ...refreshedSeed } : listing;
-          }));
-        } catch { /* ignore corrupt data */ }
+    const marketController = new AbortController();
+    (async () => {
+      const listings: MarketplaceListing[] = [];
+      const ownIds = new Set<string>();
+      const categories: Record<string, EventCategory> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
+      for (let page=1; ;page++) {
+        const response = await fetch('https://api.tick3t.club/marketplace?limit=100&page='+page,{signal:marketController.signal});
+        if (!response.ok) throw new Error('Marketplace unavailable');
+        const result = await response.json() as {listings: Array<Partial<MarketplaceListing> & {id:string; sellerId?:string; ticketId?:string}>; pagination:{totalPages:number}};
+        for (const row of result.listings) {
+          const own = !!identity && row.sellerId === identity.id;
+          if (own && row.ticketId) ownIds.add(row.ticketId);
+          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categories[row.eventCategory ?? ''] ?? 'Art & Culture',tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
+        }
+        if (page >= result.pagination.totalPages) break;
       }
-    });
-    AsyncStorage.getItem(LISTED_IDS_KEY).then(raw => {
-      if (raw) {
-        try { setListedTicketIds(new Set(JSON.parse(raw))); } catch { /* ignore */ }
-      }
-    });
+      if (active) {setMarketplace(listings);setListedTicketIds(ownIds);}
+    })().catch(() => {if(active){setMarketplace([]);setListedTicketIds(new Set());}});
     AsyncStorage.getItem(FOLLOWING_KEY).then(raw => {
       if (raw) {
         try { setFollowedOrganizers(new Set(JSON.parse(raw))); } catch { /* ignore */ }
@@ -709,7 +710,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         if (Number.isFinite(storedBalance) && storedBalance >= 0) setResaleBalance(storedBalance);
       }
     }).finally(() => setVaultBalanceHydrated(true));
-    return () => { active = false; };
+    return () => { active = false; marketController.abort(); };
   }, []);
 
   // Helper: persist marketplace + listedIds together
