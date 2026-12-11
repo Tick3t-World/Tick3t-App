@@ -34,6 +34,19 @@ export default function GiftCardsScreen() {
   const [message,setMessage]=useState('');
   const [code,setCode]=useState('');
   const [busy,setBusy]=useState(false);
+  const [notifyBusy,setNotifyBusy]=useState(false);
+  const [notifyFeedback,setNotifyFeedback]=useState<{owner:string;text:string}|null>(null);
+  async function resendGift(id:string){
+    if(!user||notifyBusy)return;
+    setNotifyBusy(true);setNotifyFeedback(null);
+    try{
+      const result=await giftApi<{status:string}>("/notify",{giftId:id});
+      if(result.status!=="submitted")throw new Error("Not submitted");
+      setNotifyFeedback({owner:user.id,text:"Notification submitted to the email service. Delivery is not confirmed."});
+    }catch{setNotifyFeedback({owner:user.id,text:"Could not resend notification. The gift may already be claimed, or the resend limit reached."});}
+    finally{setNotifyBusy(false);}
+  }
+
   const [feedback,setFeedback]=useState<{userId:string;text:string}|null>(null);
   const lock=useRef(false);
   const current=useRef(user?.id); current.current=user?.id;
@@ -106,11 +119,12 @@ export default function GiftCardsScreen() {
         </View>
       </>}
       {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><View style={styles.row}>{[{id:'received',name:'Received'},{id:'sent',name:'Sent'},{id:'history',name:'Activity'}].map(v=>chip(v.name,walletView===v.id,()=>setWalletView(v.id)))}</View><View style={panel}><Text style={label}>{walletView==='received'?'Available balances':walletView==='sent'?'Gifts you have sent':'Transaction history'}</Text>{isLoading?<Text style={muted}>Checking session…</Text>:!authenticated?<Text style={muted}>Sign in with your central Tick3t account to view gifts.</Text>:wallet.isPending?<Text style={muted}>Loading gifts…</Text>:wallet.isError?chip('Retry wallet',false,()=>void wallet.refetch()):wallet.data&&<>
-      {walletView==='history'?wallet.data.received.flatMap(g=>(g.entries??[]).map(e=>({...e,currency:g.currency}))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(e=><View key={e.id} style={panel}><Text style={label}>{e.kind} · {money(e.deltaMinor,e.currency)}</Text><Text style={muted}>{new Date(e.createdAt).toLocaleDateString()}</Text></View>):(walletView==='received'?wallet.data.received:wallet.data.sent).map(g=><View key={g.id} style={panel}><Text style={label}>{g.design} · {money(g.balanceMinor??g.originalMinor,g.currency)}</Text>{!!g.recipientEmail&&<Text style={muted}>{g.recipientEmail}</Text>}<Text style={muted}>{g.revokedAt?'Revoked':g.expiresAt&&new Date(g.expiresAt)<=new Date()?'Expired':g.expiresAt?'Valid until '+new Date(g.expiresAt).toLocaleDateString():'No expiry recorded'}</Text></View>)}
+      {walletView==='history'?wallet.data.received.flatMap(g=>(g.entries??[]).map(e=>({...e,currency:g.currency}))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(e=><View key={e.id} style={panel}><Text style={label}>{e.kind} · {money(e.deltaMinor,e.currency)}</Text><Text style={muted}>{new Date(e.createdAt).toLocaleDateString()}</Text></View>):(walletView==='received'?wallet.data.received:wallet.data.sent).map(g=><View key={g.id} style={panel}><Text style={label}>{g.design} · {money(g.balanceMinor??g.originalMinor,g.currency)}</Text>{!!g.recipientEmail&&<Text style={muted}>{g.recipientEmail}</Text>}{walletView==="sent"&&!g.revokedAt&&(!g.expiresAt||new Date(g.expiresAt)>new Date())&&<Pressable accessibilityRole="button" disabled={notifyBusy} onPress={()=>void resendGift(g.id)}><Text style={{color:C.primary,fontWeight:"700"}}>Resend notification</Text></Pressable>}<Text style={muted}>{g.revokedAt?'Revoked':g.expiresAt&&new Date(g.expiresAt)<=new Date()?'Expired':g.expiresAt?'Valid until '+new Date(g.expiresAt).toLocaleDateString():'No expiry recorded'}</Text></View>)}
       {(walletView==='history'?wallet.data.received.every(g=>!g.entries?.length):(walletView==='received'?wallet.data.received:wallet.data.sent).length===0)&&<Text style={muted}>No records to display.</Text>}
       </>}
       {authenticated&&walletView==='received'&&<><Text style={label}>Unclaimed gifts</Text>{unclaimed.isPending?<Text style={muted}>Loading…</Text>:unclaimed.isError?chip('Retry unclaimed gifts',false,()=>void unclaimed.refetch()):unclaimed.data?.gifts.length?unclaimed.data.gifts.map(g=><View key={g.id} style={panel}><Text style={label}>{g.design} · {money(g.originalMinor,g.currency)}</Text><Pressable disabled={busy} accessibilityRole="button" accessibilityState={{disabled:busy}} onPress={()=>void claim(g.id)}><Text style={{color:C.primary,fontWeight:'700'}}>Claim gift</Text></Pressable></View>):<Text style={muted}>No unclaimed gifts found.</Text>}</>}</View>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
       {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/><Text style={muted}>Enter the code exactly as supplied. Gift cards and promotional vouchers may have different eligibility rules.</Text><Pressable accessibilityRole="button" disabled={!authenticated||busy||code.trim().length<16||code.trim().length>128} onPress={()=>void claim()} style={[styles.action,{backgroundColor:authenticated&&!busy&&code.trim().length>=16?C.primary:C.surface}]}><Text style={label}>{busy?'Checking…':'Claim gift card'}</Text></Pressable><Text style={muted}>{authenticated?'Promotional voucher checkout is not yet available.':'Sign in with your central Tick3t account to claim gifts.'}</Text><VoucherPreview/></View>}
+      {notifyFeedback&&notifyFeedback.owner===user?.id&&<Text accessibilityLiveRegion="polite" style={muted}>{notifyFeedback.text}</Text>}
       {feedback&&feedback.userId===user?.id&&<Text accessibilityLiveRegion="polite" style={muted}>{feedback.text}</Text>}
       <Text style={muted}>Gift balances and redemption must be verified by Tick3t.</Text>
     </ScrollView></KeyboardAvoidingView>
