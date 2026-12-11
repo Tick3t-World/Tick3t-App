@@ -12,6 +12,7 @@ export default function GiftCardsScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
   const [tab,setTab]=useState(section === 'wallet' || section === 'redeem' ? section : 'gift');
   const [design,setDesign]=useState(0);
+  const [scope,setScope]=useState('universal');
   const [amount,setAmount]=useState('25');
   const [recipient,setRecipient]=useState('');
   const [message,setMessage]=useState('');
@@ -34,11 +35,14 @@ export default function GiftCardsScreen() {
       {tab==='gift'&&<>
         <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
           <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:'#fff',fontSize:25,fontWeight:'900'}}>Tick3t</Text><Ionicons name="gift-outline" size={30} color="#fff"/></View>
-          <View><Text style={{color:'#fff'}}>Digital gift card · Preview</Text><Text style={{color:'#fff',fontSize:38,fontWeight:'900'}}>{valid?'$'+Number(amount).toFixed(2):'—'}</Text><Text numberOfLines={2} style={{color:'#fff'}}>{recipient||'For someone special'}</Text></View>
+          <View><Text style={{color:'#fff'}}>{scope==='event'?'Event gift':scope==='organizer'?'Organizer gift card':'Digital gift card'} · Preview</Text><Text style={{color:'#fff',fontSize:38,fontWeight:'900'}}>{valid?'$'+Number(amount).toFixed(2):'—'}</Text><Text numberOfLines={2} style={{color:'#fff'}}>{recipient||'For someone special'}</Text></View>
         </View>
         <View style={styles.row}>{designs.map((d,i)=>chip(d.name,i===design,()=>setDesign(i)))}</View>
         <View style={panel}>
           <Text style={[styles.heading,{color:C.text}]}>Make it personal</Text>
+          <Text style={label}>Gift type</Text>
+          <View style={styles.row}>{[{id:'universal',name:'Tick3t gift card'},{id:'organizer',name:'Organizer gift card'},{id:'event',name:'Gift an event'}].map(t=>chip(t.name,scope===t.id,()=>setScope(t.id)))}</View>
+          {scope!=='universal'&&<Text style={muted}>Eligible {scope==='event'?'events':'organizers'} cannot be loaded yet. No selection or purchase is available.</Text>}
           <Text style={label}>Amount (USD)</Text>
           <View style={styles.row}>{[10,25,50,100].map(n=>chip('$'+n,amount===String(n),()=>setAmount(String(n))))}</View>
           <TextInput accessibilityLabel="Amount in USD" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} style={field}/>
