@@ -17,6 +17,8 @@ export default function GiftCardsScreen() {
   const [recipient,setRecipient]=useState('');
   const [message,setMessage]=useState('');
   const [code,setCode]=useState('');
+  const [review,setReview]=useState(false);
+  const emailValid=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim());
   const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount)>0&&Number.isFinite(Number(amount));
   const field=[styles.field,{backgroundColor:C.background,borderColor:C.border,color:C.text}];
   const panel=[styles.panel,{backgroundColor:C.card,borderColor:C.border}];
@@ -51,7 +53,8 @@ export default function GiftCardsScreen() {
           <Text style={label}>Personal message (optional)</Text>
           <TextInput accessibilityLabel="Personal message" multiline maxLength={240} value={message} onChangeText={setMessage} style={[...field,{minHeight:90,textAlignVertical:'top'}]}/>
           <Text style={muted}>{message.length}/240</Text>
-          {disabledAction('Continue to checkout')}
+          <Pressable accessibilityRole="button" accessibilityState={{disabled:!valid||!emailValid||scope!=='universal'}} disabled={!valid||!emailValid||scope!=='universal'} onPress={()=>setReview(true)} style={[styles.action,{backgroundColor:valid&&emailValid&&scope==='universal'?C.primary:C.surface}]}><Text style={{color:valid&&emailValid&&scope==='universal'?'#fff':C.textSecondary,fontWeight:'700'}}>Review gift</Text></Pressable>
+          {review&&valid&&emailValid&&scope==='universal'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Review your gift</Text><Text style={label}>Gift value: USD {Number(amount).toFixed(2)}</Text><Text style={label}>Design: {designs[design].name}</Text><Text style={label}>Recipient: {recipient.trim()}</Text>{!!message&&<Text style={muted}>{message}</Text>}<Text style={muted}>Final charges and payment methods require server confirmation.</Text>{disabledAction('Pay securely')}{chip('Close review',false,()=>setReview(false))}</View>}
           <Text style={muted}>Purchases are unavailable until secure gift card payments are connected. No payment will be taken.</Text>
         </View>
       </>}
