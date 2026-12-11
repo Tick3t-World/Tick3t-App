@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { customFetch } from '@workspace/api-client-react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, TextInput, Alert, Image,
   Modal, KeyboardAvoidingView, Platform, Switch, Share, Animated,
@@ -96,6 +98,7 @@ export default function ProfileScreen() {
   const { user: authUser, signOut, isAuthenticated } = useAuth();
   const { events, tickets, updateUser, user, marketplace, listedTicketIds, followedOrganizers, toggleFollowOrganizer, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
   const router = useRouter();
+  const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>('https://api.tick3t.club/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
 
   // Profile edit
   const [editing, setEditing] = useState(false);
@@ -225,6 +228,8 @@ export default function ProfileScreen() {
   };
 
   const menuItems = [
+    ...(voucherAccess.isSuccess ? [{ icon: 'pricetag-outline' as const, label: 'Organizer vouchers', value: 'Manage promotions', onPress: () => router.push('/organizer-vouchers') }] : []),
+    { icon: 'gift-outline' as const, label: 'Gift Cards & Vouchers', value: 'Manage gifts', onPress: () => router.push('/gift-cards') },
     {
       icon: 'ticket-outline' as const, label: 'My Tickets', value: `${tickets.length} total`,
       onPress: () => router.push('/(tabs)/vault'),
