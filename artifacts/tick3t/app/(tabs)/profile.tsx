@@ -225,6 +225,7 @@ export default function ProfileScreen() {
   };
 
   const menuItems = [
+    { icon: 'gift-outline' as const, label: 'Gift Cards & Vouchers', value: 'Manage gifts', onPress: () => router.push('/gift-cards') },
     {
       icon: 'ticket-outline' as const, label: 'My Tickets', value: `${tickets.length} total`,
       onPress: () => router.push('/(tabs)/vault'),
