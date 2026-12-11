@@ -575,6 +575,26 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
     multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
   }), [prefix]);
+  const [events, setEvents] = useState<Event[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadEvents() {
+      const all: Event[] = [];
+      const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
+      for (let page=1; ;page++) {
+        const response = await fetch('https://api.tick3t.club/events?limit=100&page='+page, {signal:controller.signal});
+        if (!response.ok) throw new Error('Event discovery unavailable');
+        const result = await response.json() as {events: Array<Omit<Partial<Event>,'category'> & {id:string; title:string; category:string}>; pagination:{totalPages:number}};
+        for (const row of result.events) {
+          all.push({...row, category:categories[row.category] ?? 'All', date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
+        }
+        if (page >= result.pagination.totalPages) break;
+      }
+      if (!controller.signal.aborted) setEvents(all);
+    }
+    loadEvents().catch(() => { if (!controller.signal.aborted) setEvents([]); });
+    return () => controller.abort();
+  }, []);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
   const [marketplace, setMarketplace] = useState<MarketplaceListing[]>(INITIAL_MARKETPLACE);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
@@ -723,9 +743,9 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
 
   const getTicketById = useCallback((id: string) => tickets.find(t => t.id === id), [tickets]);
-  const getEventById = useCallback((id: string) => MOCK_EVENTS.find(e => e.id === id), []);
+  const getEventById = useCallback((id: string) => events.find(e => e.id === id), [events]);
   const getOrganizerEvents = useCallback((organizerName: string) =>
-    MOCK_EVENTS.filter(e => e.organizer === organizerName), []);
+    events.filter(e => e.organizer === organizerName), [events]);
 
   const connectSocial = useCallback((platform: string, handle: string) => {
     setConnectedSocials(prev => {
@@ -861,7 +881,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
 
   return (
     <AppContext.Provider value={{
-      events: MOCK_EVENTS, tickets, user, marketplace, listedTicketIds, followedOrganizers,
+      events, tickets, user, marketplace, listedTicketIds, followedOrganizers,
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist, joinedPools,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist, joinPool,
       getWaitlistCount, getPoolData,
