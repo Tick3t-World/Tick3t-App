@@ -47,6 +47,7 @@ function RootLayoutNav() {
       <Stack.Screen name="event" />
       <Stack.Screen name="ticket" />
       <Stack.Screen name="gift-cards" />
+      <Stack.Screen name="organizer-vouchers" />
     </Stack>
   );
 }
