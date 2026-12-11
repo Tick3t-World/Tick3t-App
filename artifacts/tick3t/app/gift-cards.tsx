@@ -44,6 +44,20 @@ export default function GiftCardsScreen() {
     finally {lock.current=false;setBusy(false);}
   }
   const [review,setReview]=useState(false);
+  const [quote, setQuote] = useState<{key:string;value:number;available:boolean}|null>(null);
+  const [quoteError,setQuoteError]=useState<string|null>(null);
+  const [quoteBusy,setQuoteBusy]=useState(false);
+  const quoteKey=JSON.stringify([user?.id,amount,recipient,design,message,scope]);
+  async function requestQuote() {
+    if(quoteBusy || !authenticated || !valid || !emailValid || scope!=="universal")return;
+    setQuoteBusy(true);setQuoteError(null);setQuote(null);
+    try {
+      const result=await giftApi<{giftValueMinor:number;paymentAvailable:boolean}>("/quote",{amountMinor:Math.round(Number(amount)*100),currency:"USD",recipientEmail:recipient.trim(),design:designs[design].name,message,scope});
+      setQuote({key:quoteKey,value:result.giftValueMinor,available:result.paymentAvailable});
+    } catch {setQuoteError(quoteKey);}
+    finally {setQuoteBusy(false);}
+  }
+
   const [walletView,setWalletView]=useState('received');
   const emailValid=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim());
   const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount)>0&&Number.isFinite(Number(amount));
@@ -81,7 +95,7 @@ export default function GiftCardsScreen() {
           <TextInput accessibilityLabel="Personal message" multiline maxLength={240} value={message} onChangeText={setMessage} style={[...field,{minHeight:90,textAlignVertical:'top'}]}/>
           <Text style={muted}>{message.length}/240</Text>
           <Pressable accessibilityRole="button" accessibilityState={{disabled:!valid||!emailValid||scope!=='universal'}} disabled={!valid||!emailValid||scope!=='universal'} onPress={()=>setReview(true)} style={[styles.action,{backgroundColor:valid&&emailValid&&scope==='universal'?C.primary:C.surface}]}><Text style={{color:valid&&emailValid&&scope==='universal'?'#fff':C.textSecondary,fontWeight:'700'}}>Review gift</Text></Pressable>
-          {review&&valid&&emailValid&&scope==='universal'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Review your gift</Text><Text style={label}>Gift value: USD {Number(amount).toFixed(2)}</Text><Text style={label}>Design: {designs[design].name}</Text><Text style={label}>Recipient: {recipient.trim()}</Text>{!!message&&<Text style={muted}>{message}</Text>}<Text style={muted}>Final charges and payment methods require server confirmation.</Text>{disabledAction('Pay securely')}{chip('Close review',false,()=>setReview(false))}</View>}
+          {review&&valid&&emailValid&&scope==='universal'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Review your gift</Text><Text style={label}>Gift value: USD {Number(amount).toFixed(2)}</Text><Text style={label}>Design: {designs[design].name}</Text><Text style={label}>Recipient: {recipient.trim()}</Text>{!!message&&<Text style={muted}>{message}</Text>}<Text style={muted}>Final charges and payment methods require server confirmation.</Text>{authenticated?<Pressable disabled={quoteBusy} accessibilityRole="button" onPress={()=>void requestQuote()} style={[styles.action,{backgroundColor:C.surface}]}><Text style={label}>{quoteBusy?'Checking…':'Validate gift with Tick3t'}</Text></Pressable>:<Text style={muted}>Sign in with your central Tick3t account to validate gift.</Text>}{quote?.key===quoteKey&&<Text style={muted}>Validated gift value: USD {(quote.value/100).toFixed(2)}. {quote.available?'Payment setup is not connected in this app.':'Payment is currently unavailable.'}</Text>}{quoteError===quoteKey&&<Text style={muted}>Could not validate gift. Check the amount and try again.</Text>}{disabledAction('Pay securely')}{chip('Close review',false,()=>setReview(false))}</View>}
           <Text style={muted}>Purchases are unavailable until secure gift card payments are connected. No payment will be taken.</Text>
         </View>
       </>}
