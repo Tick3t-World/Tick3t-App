@@ -1,3 +1,4 @@
+import RetailPaymentRequests from '@/components/RetailPaymentRequests';
 import MultiStoreGift from '@/components/MultiStoreGift';
 import RetailGiftCatalogue from '@/components/RetailGiftCatalogue';
 import React, { useState, useRef } from 'react';
@@ -97,6 +98,7 @@ export default function GiftCardsScreen() {
       <Text style={muted}>Personalise a digital gift card, manage your gifts or redeem a voucher.</Text>
       <View style={styles.row}>{chip('Shop stores',tab==='retail',()=>setTab('retail'))}{chip('Multi-store gift',tab==='multi-store',()=>setTab('multi-store'))}{chip('Send a gift',tab==='gift',()=>setTab('gift'))}{chip('My gift cards',tab==='wallet',()=>setTab('wallet'))}{chip('Redeem',tab==='redeem',()=>setTab('redeem'))}</View>
       {tab==='retail'&&<RetailGiftCatalogue/>}
+      {tab==='wallet'&&<RetailPaymentRequests/>}
       {tab==='multi-store'&&<MultiStoreGift/>}
       {tab==='gift'&&<>
         <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
