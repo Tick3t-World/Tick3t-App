@@ -23,6 +23,11 @@ export default function GiftCardsScreen() {
   const unclaimed=useQuery({queryKey:['gift-unclaimed',user?.id],queryFn:()=>giftApi<{gifts:Gift[]}>('/unclaimed'),enabled:authenticated&&tab==='wallet',retry:false,gcTime:0});
   const [design,setDesign]=useState(0);
   const [scope,setScope]=useState('universal');
+  const [target,setTarget]=useState("");
+  const catalogue=useQuery({queryKey:["gift-catalogue",user?.id],queryFn:()=>giftApi<{events:{id:string;title:string;startsAt:string;organizer:{id:string;businessName:string|null}}[];organizers:{id:string;businessName:string|null}[];restrictedPurchasesAvailable:boolean}>("/catalogue"),enabled:authenticated&&tab==="gift"&&scope!=="universal",retry:false,gcTime:0});
+  const options=scope==="event"?(catalogue.data?.events??[]).map(e=>({id:e.id,name:e.title+" · "+new Date(e.startsAt).toLocaleDateString()})):(catalogue.data?.organizers??[]).map(o=>({id:o.id,name:o.businessName||"Unnamed organizer"}));
+  const selectedTarget=options.find(o=>o.id===target);
+
   const [amount,setAmount]=useState('25');
   const [recipient,setRecipient]=useState('');
   const [message,setMessage]=useState('');
@@ -78,14 +83,14 @@ export default function GiftCardsScreen() {
       {tab==='gift'&&<>
         <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
           <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:'#fff',fontSize:25,fontWeight:'900'}}>Tick3t</Text><Ionicons name="gift-outline" size={30} color="#fff"/></View>
-          <View><Text style={{color:'#fff'}}>{scope==='event'?'Event gift':scope==='organizer'?'Organizer gift card':'Digital gift card'} · Preview</Text><Text style={{color:'#fff',fontSize:38,fontWeight:'900'}}>{valid?'$'+Number(amount).toFixed(2):'—'}</Text><Text numberOfLines={2} style={{color:'#fff'}}>{recipient||'For someone special'}</Text></View>
+          <View><Text style={{color:'#fff'}}>{scope==='event'?'Event gift':scope==='organizer'?'Organizer gift card':'Digital gift card'} · Preview</Text>{scope!=="universal"&&selectedTarget&&<Text style={{color:"#fff"}} numberOfLines={2}>{selectedTarget.name}</Text>}<Text style={{color:'#fff',fontSize:38,fontWeight:'900'}}>{valid?'$'+Number(amount).toFixed(2):'—'}</Text><Text numberOfLines={2} style={{color:'#fff'}}>{recipient||'For someone special'}</Text></View>
         </View>
         <View style={styles.row}>{designs.map((d,i)=>chip(d.name,i===design,()=>setDesign(i)))}</View>
         <View style={panel}>
           <Text style={[styles.heading,{color:C.text}]}>Make it personal</Text>
           <Text style={label}>Gift type</Text>
-          <View style={styles.row}>{[{id:'universal',name:'Tick3t gift card'},{id:'organizer',name:'Organizer gift card'},{id:'event',name:'Gift an event'}].map(t=>chip(t.name,scope===t.id,()=>setScope(t.id)))}</View>
-          {scope!=='universal'&&<Text style={muted}>Eligible {scope==='event'?'events':'organizers'} cannot be loaded yet. No selection or purchase is available.</Text>}
+          <View style={styles.row}>{[{id:'universal',name:'Tick3t gift card'},{id:'organizer',name:'Organizer gift card'},{id:'event',name:'Gift an event'}].map(t=>chip(t.name,scope===t.id,()=>{setScope(t.id);setTarget('');}))}</View>
+          {scope!=='universal'&&<View style={{gap:8}}>{!authenticated?<Text style={muted}>Sign in with your central account to browse gifts.</Text>:catalogue.isPending?<Text style={muted}>Loading catalogue…</Text>:catalogue.isError?chip('Retry catalogue',false,()=>void catalogue.refetch()):options.length?<><Text style={label}>Choose {scope==='event'?'an event':'an organizer'}</Text>{options.map(o=><Pressable key={o.id} accessibilityRole="button" accessibilityState={{selected:target===o.id}} onPress={()=>setTarget(o.id)} style={[styles.chip,{borderColor:target===o.id?C.primary:C.border}]}><Text style={label}>{o.name}</Text></Pressable>)}</>:<Text style={muted}>No upcoming options found.</Text>}<Text style={muted}>Catalogue preview only. Restricted gift purchases are not yet available.</Text></View>}
           <Text style={label}>Amount (USD)</Text>
           <View style={styles.row}>{[10,25,50,100].map(n=>chip('$'+n,amount===String(n),()=>setAmount(String(n))))}</View>
           <TextInput accessibilityLabel="Amount in USD" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} style={field}/>
