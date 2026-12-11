@@ -44,7 +44,7 @@ export default function GiftCardsScreen() {
       if(result.status!=="submitted")throw new Error("Not submitted");
       setNotifyFeedback({owner:user.id,text:"Notification submitted to the email service. Delivery is not confirmed."});
     }catch{setNotifyFeedback({owner:user.id,text:"Could not resend notification. The gift may already be claimed, or the resend limit reached."});}
-    finally{setNotifyBusy(false);}
+    finally{setNotifyBusy(false);await wallet.refetch();}
   }
 
   const [feedback,setFeedback]=useState<{userId:string;text:string}|null>(null);
