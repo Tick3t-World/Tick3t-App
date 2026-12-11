@@ -1,0 +1,59 @@
+import React, { useState } from 'react';
+import { View, Text, ScrollView, Pressable, TextInput, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useTheme } from '@/context/ThemeContext';
+
+const designs = [{name:'Signature',color:'#3730A3'},{name:'Celebrate',color:'#9D174D'},{name:'Night out',color:'#115E59'}];
+export default function GiftCardsScreen() {
+  const {colors:C}=useTheme();
+  const router=useRouter();
+  const [tab,setTab]=useState('gift');
+  const [design,setDesign]=useState(0);
+  const [amount,setAmount]=useState('25');
+  const [recipient,setRecipient]=useState('');
+  const [message,setMessage]=useState('');
+  const [code,setCode]=useState('');
+  const valid=/^\d+(\.\d{1,2})?$/.test(amount)&&Number(amount)>0&&Number.isFinite(Number(amount));
+  const field=[styles.field,{backgroundColor:C.background,borderColor:C.border,color:C.text}];
+  const panel=[styles.panel,{backgroundColor:C.card,borderColor:C.border}];
+  const label={color:C.text,fontWeight:'600' as const};
+  const muted={color:C.textSecondary,lineHeight:21};
+  const chip=(name:string,selected:boolean,onPress:()=>void)=><Pressable key={name} accessibilityRole="button" accessibilityState={{selected}} onPress={onPress} style={[styles.chip,{borderColor:selected?C.primary:C.border,backgroundColor:selected?C.primary+'18':C.card}]}><Text style={{color:selected?C.primary:C.text,fontWeight:'700'}}>{name}</Text></Pressable>;
+  const disabledAction=(title:string)=><Pressable disabled accessibilityRole="button" accessibilityState={{disabled:true}} style={[styles.action,{backgroundColor:C.surface}]}><Text style={{color:C.textSecondary,fontWeight:'700'}}>{title}</Text></Pressable>;
+  return <SafeAreaView style={{flex:1,backgroundColor:C.background}}>
+    <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={()=>router.canGoBack()?router.back():router.replace('/(tabs)')} style={{alignSelf:'flex-start',padding:8}}><Ionicons name="arrow-back" size={24} color={C.text}/></Pressable>
+      <Text style={{color:C.primary,fontWeight:'700',letterSpacing:2,fontSize:12}}>TICK3T GIFTING</Text>
+      <Text style={[styles.title,{color:C.text}]}>Give an experience.</Text>
+      <Text style={muted}>Personalise a digital gift card, manage your gifts or redeem a voucher.</Text>
+      <View style={styles.row}>{chip('Send a gift',tab==='gift',()=>setTab('gift'))}{chip('My gift cards',tab==='wallet',()=>setTab('wallet'))}{chip('Redeem',tab==='redeem',()=>setTab('redeem'))}</View>
+      {tab==='gift'&&<>
+        <View style={[styles.preview,{backgroundColor:designs[design].color}]}>
+          <View style={{flexDirection:'row',justifyContent:'space-between'}}><Text style={{color:'#fff',fontSize:25,fontWeight:'900'}}>Tick3t</Text><Ionicons name="gift-outline" size={30} color="#fff"/></View>
+          <View><Text style={{color:'#fff'}}>Digital gift card · Preview</Text><Text style={{color:'#fff',fontSize:38,fontWeight:'900'}}>{valid?'$'+Number(amount).toFixed(2):'—'}</Text><Text numberOfLines={2} style={{color:'#fff'}}>{recipient||'For someone special'}</Text></View>
+        </View>
+        <View style={styles.row}>{designs.map((d,i)=>chip(d.name,i===design,()=>setDesign(i)))}</View>
+        <View style={panel}>
+          <Text style={[styles.heading,{color:C.text}]}>Make it personal</Text>
+          <Text style={label}>Amount (USD)</Text>
+          <View style={styles.row}>{[10,25,50,100].map(n=>chip('$'+n,amount===String(n),()=>setAmount(String(n))))}</View>
+          <TextInput accessibilityLabel="Amount in USD" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} style={field}/>
+          <Text style={label}>Recipient email</Text>
+          <TextInput accessibilityLabel="Recipient email" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={254} value={recipient} onChangeText={setRecipient} style={field}/>
+          <Text style={label}>Personal message (optional)</Text>
+          <TextInput accessibilityLabel="Personal message" multiline maxLength={240} value={message} onChangeText={setMessage} style={[...field,{minHeight:90,textAlignVertical:'top'}]}/>
+          <Text style={muted}>{message.length}/240</Text>
+          {disabledAction('Continue to checkout')}
+          <Text style={muted}>Purchases are unavailable until secure gift card payments are connected. No payment will be taken.</Text>
+        </View>
+      </>}
+      {tab==='wallet'&&<View style={panel}><Ionicons name="wallet-outline" size={32} color={C.primary}/><Text style={[styles.heading,{color:C.text}]}>Your gift card wallet</Text><Text style={muted}>Balances and transaction history are currently unavailable. No balance has been estimated.</Text>{chip('Redeem a code',false,()=>setTab('redeem'))}</View>}
+      {tab==='redeem'&&<View style={panel}><Text style={[styles.heading,{color:C.text}]}>Redeem a gift card or voucher</Text><Text style={label}>Your code</Text><TextInput accessibilityLabel="Voucher code" autoCapitalize="characters" autoCorrect={false} maxLength={128} value={code} onChangeText={setCode} style={field}/>{disabledAction('Redeem code')}<Text style={muted}>Redemption is unavailable until secure code verification is connected.</Text></View>}
+      <Text style={muted}>Gift balances and redemption must be verified by Tick3t.</Text>
+    </ScrollView></KeyboardAvoidingView>
+  </SafeAreaView>;
+}
+const styles=StyleSheet.create({content:{padding:20,gap:16,paddingBottom:40},title:{fontSize:34,fontWeight:'900',letterSpacing:-1},heading:{fontSize:21,fontWeight:'800'},row:{flexDirection:'row',flexWrap:'wrap',gap:8},chip:{borderWidth:1,borderRadius:12,paddingHorizontal:13,paddingVertical:12},preview:{borderRadius:24,padding:24,minHeight:210,justifyContent:'space-between',gap:30},panel:{borderWidth:1,borderRadius:20,padding:18,gap:12},field:{borderWidth:1,borderRadius:12,padding:12,minHeight:48,fontSize:16},action:{padding:16,borderRadius:12,alignItems:'center'}});
