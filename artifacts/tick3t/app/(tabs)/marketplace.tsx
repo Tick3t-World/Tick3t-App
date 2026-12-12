@@ -1,3 +1,4 @@
+import { authenticatedRequest } from "@/context/AuthContext";
 import React, { useState, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, Image, Alert,
@@ -35,7 +36,7 @@ function getPriceChange(listing: MarketplaceListing) {
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
-  const { marketplace, purchaseMarketplaceTicket, completeMarketplaceSale } = useApp();
+  const { marketplace, purchaseMarketplaceTicket, cancelListing } = useApp();
   const router = useRouter();
 
   // Filters
@@ -134,12 +135,11 @@ export default function MarketplaceScreen() {
     requireAuth(() => setBuyTarget(listing));
   };
 
-  const handleDemoSale = async (listing: MarketplaceListing) => {
+  const handleCancelListing = async (listing: MarketplaceListing) => {
     try {
-      const proceeds = await completeMarketplaceSale(listing.id);
-      Alert.alert('Demo sale completed', `$${proceeds.toFixed(2)} in net proceeds was added to your Vault balance.`);
+      await cancelListing(listing.id);
     } catch (error) {
-      Alert.alert('Sale unavailable', error instanceof Error ? error.message : 'Please try again.');
+      Alert.alert('Listing could not be cancelled', error instanceof Error ? error.message : 'Please try again.');
     }
   };
 
@@ -183,10 +183,18 @@ export default function MarketplaceScreen() {
       Alert.alert('Invalid amount', 'Please enter a valid offer amount.');
       return;
     }
+    if (!offerItem) return;
     setSendingOffer(true);
-    await new Promise(r => setTimeout(r, 1200));
-    setSendingOffer(false);
-    setOfferSent(true);
+    try {
+      await authenticatedRequest('/marketplace/' + encodeURIComponent(offerItem.id) + '/offer', {
+        offerAmount: amount, note: offerNote.trim() || undefined,
+      });
+      setOfferSent(true);
+    } catch (error) {
+      Alert.alert('Offer could not be sent', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setSendingOffer(false);
+    }
   };
 
   const closeOfferModal = () => {
@@ -366,8 +374,8 @@ export default function MarketplaceScreen() {
                         </Text>
                       </View>
                       {listing.ticketId ? (
-                        <Pressable style={[styles.compactAction, { backgroundColor: C.warning + '18' }]} onPress={() => handleDemoSale(listing)}>
-                          <Text style={[styles.compactActionText, { color: C.warning }]}>Simulate</Text>
+                        <Pressable style={[styles.compactAction, { backgroundColor: C.warning + '18' }]} onPress={() => handleCancelListing(listing)}>
+                          <Text style={[styles.compactActionText, { color: C.warning }]}>Cancel</Text>
                         </Pressable>
                       ) : (
                         <View style={styles.compactActions}>
@@ -461,10 +469,10 @@ export default function MarketplaceScreen() {
                   {listing.ticketId ? (
                     <Pressable
                       style={[styles.manageListingBtn, { backgroundColor: C.warning + '18', borderColor: C.warning + '55' }]}
-                      onPress={() => handleDemoSale(listing)}
+                      onPress={() => handleCancelListing(listing)}
                     >
                       <Ionicons name="person-circle-outline" size={15} color={C.warning} />
-                      <Text style={[styles.manageListingText, { color: C.warning }]}>Simulate Sale</Text>
+                      <Text style={[styles.manageListingText, { color: C.warning }]}>Cancel listing</Text>
                     </Pressable>
                   ) : (
                     <View style={styles.cardActions}>

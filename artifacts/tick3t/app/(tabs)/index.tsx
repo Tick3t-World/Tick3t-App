@@ -18,33 +18,6 @@ import { EventCategory } from '@/types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_W = (SCREEN_WIDTH - 36 - 10) / 2;
 
-const HERO_SLIDES = [
-  {
-    id: '1',
-    title: 'Bass Drop Festival 2026',
-    description: 'The hottest DJs and producers for a night of non-stop dancing under the Miami stars.',
-    date: 'AUG 15, 2026', time: '9:00 PM', venue: 'Miami Beach Arena',
-    category: 'Music Festival',
-    image: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=900&h=700&fit=crop',
-  },
-  {
-    id: '3',
-    title: 'Tech Innovation Summit',
-    description: 'The premier tech conference — founders, investors, and engineers shaping the future.',
-    date: 'AUG 29, 2026', time: '9:00 AM', venue: 'Silicon Valley Convention Center',
-    category: 'Tech & Networking',
-    image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=900&h=700&fit=crop',
-  },
-  {
-    id: '6',
-    title: 'Fashion Week Gala',
-    description: 'Runway shows, designer meet-and-greets, and exclusive after-parties in Manhattan.',
-    date: 'OCT 18, 2026', time: '8:00 PM', venue: 'Manhattan Design Center',
-    category: 'Fashion',
-    image: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=900&h=700&fit=crop',
-  },
-];
-
 const CATEGORIES = [
   { label: 'Music', tagline: 'Concerts & festivals', image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&h=300&fit=crop', cat: 'Music Festival' as EventCategory },
   { label: 'Art', tagline: 'Galleries & showcases', image: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', cat: 'Art & Culture' as EventCategory },
@@ -69,6 +42,7 @@ export default function DiscoverScreen() {
   const [activeFilters, setActiveFilters] = useState<FilterState>(DEFAULT_FILTERS);
 
   // Hero slider
+  const featured = useMemo(() => events.filter(event => event.featured).slice(0, 5), [events]);
   const [slide, setSlide] = useState(0);
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
@@ -80,9 +54,10 @@ export default function DiscoverScreen() {
     setTimeout(() => setSlide(next), 280);
   };
   useEffect(() => {
-    const id = setInterval(() => goTo((slide + 1) % HERO_SLIDES.length), 6000);
+    if (featured.length < 2) return;
+    const id = setInterval(() => goTo((slide + 1) % featured.length), 6000);
     return () => clearInterval(id);
-  }, [slide]);
+  }, [slide, featured.length]);
 
   const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available < 100), [events]);
   const trending = useMemo(() => events.filter(e => e.available > 0 && e.attendees >= 800), [events]);
@@ -165,7 +140,7 @@ export default function DiscoverScreen() {
     (activeFilters.minPrice || activeFilters.maxPrice ? 1 : 0);
 
   const showingResults = (searchQuery.length > 0 || activeCategory !== null || hasActiveFilters) && !showingSaved;
-  const current = HERO_SLIDES[slide];
+  const current = featured[slide] ?? featured[0];
 
   // Saved events list
   const savedEvents = useMemo(() => events.filter(e => watchlist.has(e.id)), [events, watchlist]);
@@ -179,7 +154,7 @@ export default function DiscoverScreen() {
         {/* ── Hero slideshow (full-bleed, search bar is sticky outside) ──── */}
         <View style={styles.heroWrap}>
           {/* Background images */}
-          {HERO_SLIDES.map((s, i) => (
+          {featured.map((s, i) => (
             <Image key={s.id} source={{ uri: s.image }}
               style={[StyleSheet.absoluteFillObject, { opacity: i === slide ? 1 : 0 }]}
               resizeMode="cover"
@@ -200,7 +175,7 @@ export default function DiscoverScreen() {
           </View>
 
           {/* ── Slide event info ─────────────────────────────────────────── */}
-          <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
+          {current ? <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
             <View style={styles.heroCategoryBadge}>
               <Text style={styles.heroCategoryText}>{current.category}</Text>
             </View>
@@ -213,7 +188,7 @@ export default function DiscoverScreen() {
               </View>
               <View style={styles.heroMetaItem}>
                 <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.6)" />
-                <Text style={styles.heroMetaText}>{current.venue}</Text>
+                <Text style={styles.heroMetaText}>{current.location}</Text>
               </View>
             </View>
             <View style={styles.heroCTAs}>
@@ -227,27 +202,32 @@ export default function DiscoverScreen() {
                 <Text style={styles.ctaOutlineText}>Browse Events</Text>
               </Pressable>
             </View>
-          </Animated.View>
+          </Animated.View> : <View style={styles.slideInfo}>
+            <Text style={styles.heroTitle}>Life happens live</Text>
+            <Pressable style={styles.ctaWhite} onPress={() => scrollRef.current?.scrollTo({ y: 580, animated: true })}>
+              <Text style={styles.ctaWhiteText}>Browse Events</Text>
+            </Pressable>
+          </View>}
 
           {/* Controls */}
-          <View style={styles.slideControls}>
+          {featured.length > 1 && <View style={styles.slideControls}>
             <View style={styles.slideArrows}>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + featured.length) % featured.length)}>
                 <Ionicons name="chevron-back" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % featured.length)}>
                 <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
             </View>
             <View style={styles.dotsRow}>
-              {HERO_SLIDES.map((_, i) => (
+              {featured.map((_, i) => (
                 <Pressable key={i} onPress={() => goTo(i)}>
                   <View style={[styles.dot, i === slide && styles.dotActive]} />
                 </Pressable>
               ))}
-              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(HERO_SLIDES.length).padStart(2, '0')}</Text>
+              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(featured.length).padStart(2, '0')}</Text>
             </View>
-          </View>
+          </View>}
         </View>
 
         {/* ── Saved events ──────────────────────────────────────────────────── */}

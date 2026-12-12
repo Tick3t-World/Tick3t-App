@@ -1,9 +1,9 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { View, Text, Image, Pressable, StyleSheet, Dimensions, Animated } from 'react-native';
+import { Alert, View, Text, Image, Pressable, StyleSheet, Dimensions, Animated } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
-import { useApp, MOCK_ORGANIZERS } from '@/context/AppContext';
+import { useApp } from '@/context/AppContext';
 import { Event } from '@/types';
 import { getAvailabilityPercent } from '@/utils/format';
 
@@ -33,21 +33,10 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   }, [heartScale]);
 
   // Following & social proof
-  const { followedOrganizers, connectedSocials, getWaitlistCount, watchlist, toggleWatchlist } = useApp();
+  const { followedOrganizers, getWaitlistCount, watchlist, toggleWatchlist } = useApp();
   const isSaved = watchlist.has(event.id);
-  const waitlistCount = getWaitlistCount(event.id);
-  const org = MOCK_ORGANIZERS[event.organizer];
-  const isFollowing = followedOrganizers.has(event.organizer);
-  let mutualNames: string[] = [];
-  let mutualIcon = '';
-  for (const platform of Object.keys(connectedSocials)) {
-    const names = (org?.mutuals as Record<string, string[]> | undefined)?.[platform] ?? [];
-    if (names.length > 0) { mutualNames = names; mutualIcon = platform === 'instagram' ? '📸' : '𝕏'; break; }
-  }
-  const mutualText = mutualNames.length === 0 ? null
-    : mutualNames.length === 1 ? `${mutualIcon} ${mutualNames[0]} follows this organizer`
-    : mutualNames.length === 2 ? `${mutualIcon} ${mutualNames[0]} & ${mutualNames[1]} follow this organizer`
-    : `${mutualIcon} ${mutualNames[0]}, ${mutualNames[1]} & ${mutualNames.length - 2} others follow this`;
+  const waitlistCount = getWaitlistCount(event.id) ?? event.waitlistCount ?? 0;
+  const isFollowing = followedOrganizers.has(event.organizerId ?? "");
 
   // ── FEATURED ──────────────────────────────────────────────────────────────
   if (variant === 'featured') {
@@ -58,7 +47,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.featuredHeart}
-          onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+          onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={8}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
@@ -89,9 +78,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           <Text style={styles.featuredTitle} numberOfLines={2}>{event.title}</Text>
           <Text style={styles.featuredMeta}>{event.date} · {event.time}</Text>
           <Text style={styles.featuredMeta}>📍 {event.location}</Text>
-          {mutualText && (
-            <Text style={styles.featuredMutual} numberOfLines={1}>{mutualText}</Text>
-          )}
+
           <View style={styles.featuredFooter}>
             <Text style={styles.featuredAttendees}>{event.attendees.toLocaleString()} going</Text>
             <View style={[styles.priceChip, { backgroundColor: C.primary }]}>
@@ -130,7 +117,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           {/* Heart save button */}
           <Pressable
             style={styles.gridHeart}
-            onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+            onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
             hitSlop={6}
           >
             <Animated.View style={{ transform: [{ scale: heartScale }] }}>
@@ -187,7 +174,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.listHeart}
-          onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+          onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={6}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
@@ -243,9 +230,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
             <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#EF4444' : C.primary }]} />
           </View>
         )}
-        {mutualText && (
-          <Text style={[styles.listMutual, { color: C.textMuted }]} numberOfLines={1}>{mutualText}</Text>
-        )}
+
       </View>
     </Pressable>
   );

@@ -616,8 +616,8 @@ function WithdrawalModal({
       setError(`You can withdraw up to $${balance.toFixed(2)}.`);
       return;
     }
-    if (!destination.includes('@') && !destination.startsWith('EQ') && !destination.startsWith('UQ')) {
-      setError('Enter a valid PayNow email or TON wallet address.');
+    if (destination.length < 5 || destination.length > 500) {
+      setError('Enter your bank account details.');
       return;
     }
 
@@ -646,7 +646,7 @@ function WithdrawalModal({
               </View>
               <Text style={[styles.doneTitle, { color: C.text }]}>Withdrawal Requested</Text>
               <Text style={[styles.doneSub, { color: C.textMuted }]}>
-                ${doneAmount.toFixed(2)} is on its way. This demo stores the updated balance locally.
+                ${doneAmount.toFixed(2)} payout request submitted.
               </Text>
               <Pressable style={[styles.withdrawDoneBtn, { backgroundColor: C.primary }]} onPress={handleClose}>
                 <Text style={styles.transferBtnText}>Done</Text>
@@ -686,7 +686,7 @@ function WithdrawalModal({
                 <Ionicons name="wallet-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
                 <TextInput
                   style={[styles.input, { color: C.text }]}
-                  placeholder="PayNow email or TON wallet (EQ…)"
+                  placeholder="Bank account details"
                   placeholderTextColor={C.textMuted}
                   value={payoutDetails}
                   onChangeText={text => { setPayoutDetails(text); setError(''); }}
@@ -700,7 +700,7 @@ function WithdrawalModal({
               <View style={[styles.warnBox, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
                 <Ionicons name="information-circle-outline" size={15} color="#818CF8" />
                 <Text style={[styles.warnText, { color: '#818CF8' }]}>
-                  Demo withdrawal only — no real bank or crypto transfer is initiated.
+                  Tick3t will review your bank payout request.
                 </Text>
               </View>
 
@@ -1235,7 +1235,7 @@ export default function VaultScreen() {
             </View>
             <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
               <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
-                {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'Paid out'}
+                {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'No balance'}
               </Text>
               {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
             </View>

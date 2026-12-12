@@ -135,18 +135,6 @@ export default function SignInScreen() {
                 </LinearGradient>
               </Pressable>
 
-              {/* OR divider */}
-              <View style={styles.divider}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>OR</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
-              {/* Google (UI only) */}
-              <Pressable style={styles.socialBtn} onPress={() => Alert.alert('Coming soon', 'Google sign-in is coming in a future update.')}>
-                <Ionicons name="logo-google" size={18} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.socialBtnText}>Continue with Google</Text>
-              </Pressable>
             </View>
 
             {/* Sign up link */}
@@ -157,7 +145,7 @@ export default function SignInScreen() {
               </Pressable>
             </View>
 
-            {/* Skip (demo) */}
+            {/* Guest browsing */}
             <Pressable onPress={() => router.replace('/(tabs)')} style={styles.skipBtn}>
               <Text style={styles.skipText}>Explore as guest →</Text>
             </Pressable>

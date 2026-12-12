@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
-import { useApp, MOCK_ORGANIZERS } from '@/context/AppContext';
+import { useApp } from '@/context/AppContext';
 import type { Event } from '@/types';
 import { getAvailabilityPercent } from '@/utils/format';
 import GiftCheckoutPreview from '@/components/GiftCheckoutPreview';
@@ -19,9 +19,9 @@ export default function EventDetailScreen() {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
   const {
-    getEventById, purchaseTicket, followedOrganizers, toggleFollowOrganizer, connectedSocials,
-    toggleWaitlist, toggleWatchlist, joinPool, joinedWaitlist, watchlist, joinedPools,
-    getWaitlistCount, getPoolData,
+    purchaseTicket, followedOrganizers, toggleFollowOrganizer,
+    toggleWaitlist, toggleWatchlist, joinedWaitlist, watchlist,
+    getWaitlistCount,
   } = useApp();
   const [detail, setDetail] = useState<Event | null>(null);
   const [detailError, setDetailError] = useState(false);
@@ -69,13 +69,13 @@ export default function EventDetailScreen() {
   }
 
   const soldOut = event.available === 0;
-  const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[]};
+  const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[],currency:event.currency};
   const total = tier.price * quantity;
   const availPct = getAvailabilityPercent(event.available, event.total);
   const almostGone = !soldOut && availPct >= 70;
   const inWaitlist = joinedWaitlist.has(event.id);
   const isWatched = watchlist.has(event.id);
-  const inPool = joinedPools.has(event.id);
+  const waitlistCount = getWaitlistCount(event.id) ?? event.waitlistCount ?? 0;
 
   const handleWaitlist = () => {
     if (!isAuthenticated) {
@@ -85,30 +85,14 @@ export default function EventDetailScreen() {
       ]);
       return;
     }
-    toggleWaitlist(event.id);
-  };
-
-  const handleJoinPool = () => {
-    if (!isAuthenticated) {
-      Alert.alert('Sign in required', 'Create a free account to join the ticket pool.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign In', onPress: () => router.push('/(auth)/sign-in') },
-      ]);
-      return;
-    }
-    const pool = getPoolData(event.id);
-    const share = Math.round((event.tiers[0]?.price ?? 50) / pool.target);
-    Alert.alert(
-      'Join Ticket Pool',
-      `Commit $${share} to the pool.\n\nOnce ${pool.target} fans are in, the organiser releases a ticket lot and one pool member wins a ticket at face value. Everyone else gets a full refund.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: `Commit $${share} →`, onPress: () => joinPool(event.id) },
-      ]
-    );
+    void toggleWaitlist(event.id).catch(error => Alert.alert("Waitlist", error instanceof Error ? error.message : "Could not update waitlist"));
   };
 
   const handleBuy = async () => {
+    if (!tier.id || tier.price > 0) {
+      Alert.alert('Checkout unavailable', 'Paid checkout is currently unavailable for this event.');
+      return;
+    }
     if (!isAuthenticated) {
       Alert.alert(
         'Sign in to buy tickets',
@@ -122,7 +106,7 @@ export default function EventDetailScreen() {
     }
     Alert.alert(
       'Confirm Purchase',
-      `${quantity}× ${tier.name}\n${event.title}\n\nTotal: $${total}\n\nPayment availability is subject to Tick3t checkout configuration`,
+      `${quantity}× ${tier.name}\n${event.title}\n\nTotal: ${tier.currency ?? event.currency ?? "USD"} ${total.toFixed(2)}\n\nPayment availability is subject to Tick3t checkout configuration`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -153,7 +137,7 @@ export default function EventDetailScreen() {
           <Pressable style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backText}>← Back</Text>
           </Pressable>
-          <Pressable style={styles.heartBtn} onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}>
+          <Pressable style={styles.heartBtn} onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}>
             <Animated.View style={{ transform: [{ scale: heartScale }] }}>
               <Ionicons name={isWatched ? 'heart' : 'heart-outline'} size={22} color={isWatched ? '#F87171' : '#fff'} />
             </Animated.View>
@@ -178,10 +162,9 @@ export default function EventDetailScreen() {
 
         {/* Organizer card */}
         {(() => {
-          const org = MOCK_ORGANIZERS[event.organizer];
-          const isFollowing = followedOrganizers.has(event.organizer);
+          const isFollowing = followedOrganizers.has(event.organizerId ?? "");
           const initials = event.organizer.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
-          const color = org?.color ?? C.primary;
+          const color = C.primary;
 
           const handleFollowPress = () => {
             if (!isAuthenticated) {
@@ -195,7 +178,7 @@ export default function EventDetailScreen() {
               );
               return;
             }
-            toggleFollowOrganizer(event.organizer);
+            if (event.organizerId) void toggleFollowOrganizer(event.organizerId).catch(() => Alert.alert("Could not update follow"));
           };
 
           return (
@@ -213,9 +196,6 @@ export default function EventDetailScreen() {
                       <Ionicons name="checkmark-circle" size={16} color="#22c55e" />
                     )}
                   </View>
-                  <Text style={[styles.orgStats, { color: C.textMuted }]}>
-                    {org ? `${(org.followerCount / 1000).toFixed(1)}k followers · ${org.eventCount} events` : 'Organizer'}
-                  </Text>
                 </View>
                 <Pressable
                   style={[
@@ -236,30 +216,6 @@ export default function EventDetailScreen() {
                   </Text>
                 </Pressable>
               </View>
-              {org?.bio && (
-                <Text style={[styles.orgBio, { color: C.textSecondary }]}>{org.bio}</Text>
-              )}
-              {/* Social proof */}
-              {(() => {
-                let mutualNames: string[] = [];
-                let mutualIcon = '';
-                for (const platform of Object.keys(connectedSocials)) {
-                  const names = (org?.mutuals as Record<string, string[]> | undefined)?.[platform] ?? [];
-                  if (names.length > 0) { mutualNames = names; mutualIcon = platform === 'instagram' ? '📸' : '𝕏'; break; }
-                }
-                if (mutualNames.length === 0) return null;
-                const text = mutualNames.length === 1
-                  ? `${mutualNames[0]} follows this organizer`
-                  : mutualNames.length === 2
-                  ? `${mutualNames[0]} & ${mutualNames[1]} follow this organizer`
-                  : `${mutualNames[0]}, ${mutualNames[1]} & ${mutualNames.length - 2} others follow this organizer`;
-                return (
-                  <View style={[styles.orgMutualRow, { backgroundColor: C.surface, borderColor: C.border }]}>
-                    <Text style={styles.orgMutualIcon}>{mutualIcon}</Text>
-                    <Text style={[styles.orgMutualText, { color: C.textSecondary }]}>{text}</Text>
-                  </View>
-                );
-              })()}
             </View>
           );
         })()}
@@ -333,12 +289,12 @@ export default function EventDetailScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.waitlistTitle, { color: C.text }]}>This event is sold out</Text>
                       <Text style={[styles.waitlistMeta, { color: '#F87171' }]}>
-                        {getWaitlistCount(event.id).toLocaleString()} people are waiting
+                        {waitlistCount.toLocaleString()} people are waiting
                       </Text>
                     </View>
                   </View>
                   <Text style={[styles.waitlistDesc, { color: C.textSecondary }]}>
-                    Join the waitlist and we'll notify you the moment a ticket is released — or when the organiser announces their next event.
+                    Join the waitlist to register your interest in this event.
                   </Text>
                   <Pressable
                     style={[styles.waitlistBtn, inWaitlist
@@ -352,56 +308,12 @@ export default function EventDetailScreen() {
                       color={inWaitlist ? '#22c55e' : '#fff'}
                     />
                     <Text style={[styles.waitlistBtnText, inWaitlist && { color: '#22c55e' }]}>
-                      {inWaitlist ? "You're on the waitlist ✓" : `Join ${getWaitlistCount(event.id).toLocaleString()} on the waitlist`}
+                      {inWaitlist ? "You're on the waitlist ✓" : `Join ${waitlistCount.toLocaleString()} on the waitlist`}
                     </Text>
                   </Pressable>
                 </View>
               </View>
 
-              {/* ── Ticket Pool ───────────────────── */}
-              {(() => {
-                const pool = getPoolData(event.id);
-                const pct = Math.round((pool.raised / pool.target) * 100);
-                const share = Math.round((event.tiers[0]?.price ?? 50) / pool.target);
-                return (
-                  <View style={styles.section}>
-                    <Text style={[styles.sectionTitle, { color: C.text }]}>Ticket Pool</Text>
-                    <View style={[styles.poolCard, { backgroundColor: C.card, borderColor: C.border }]}>
-                      <View style={styles.poolHeader}>
-                        <View style={[styles.poolIconBox, { backgroundColor: C.primary + '18' }]}>
-                          <Ionicons name="people-outline" size={20} color={C.primary} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.poolTitle, { color: C.text }]}>Pool together, win a spot</Text>
-                          <Text style={[styles.poolMeta, { color: C.textMuted }]}>
-                            {pool.contributors} / {pool.target} committed · {pct}% to drop
-                          </Text>
-                        </View>
-                      </View>
-                      <View style={[styles.poolTrack, { backgroundColor: C.border }]}>
-                        <View style={[styles.poolFill, { width: `${Math.min(100, pct)}%` as any, backgroundColor: C.primary }]} />
-                      </View>
-                      <Text style={[styles.poolDesc, { color: C.textSecondary }]}>
-                        When {pool.target} fans each commit ${share}, the organiser releases a ticket lot — one random pool member wins a ticket at face value and everyone else gets a full refund.
-                      </Text>
-                      {inPool ? (
-                        <View style={[styles.poolJoined, { backgroundColor: '#22c55e15', borderColor: '#22c55e44' }]}>
-                          <Ionicons name="checkmark-circle" size={16} color="#22c55e" />
-                          <Text style={styles.poolJoinedText}>You're in the pool — good luck! 🎲</Text>
-                        </View>
-                      ) : (
-                        <Pressable
-                          style={[styles.poolJoinBtn, { backgroundColor: C.primary + '14', borderColor: C.primary + '44', borderWidth: 1 }]}
-                          onPress={handleJoinPool}
-                        >
-                          <Ionicons name="add-circle-outline" size={18} color={C.primary} />
-                          <Text style={[styles.poolJoinText, { color: C.primary }]}>Join pool — ${share} commitment</Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  </View>
-                );
-              })()}
             </>
           ) : (
             <>
@@ -461,9 +373,8 @@ export default function EventDetailScreen() {
               {/* ── Trust signals ─────────────────── */}
               <View style={[styles.trustRow, { backgroundColor: C.card, borderColor: C.border }]}>
                 {[
-                  { icon: 'lock-closed-outline', text: 'Secure via Paynow' },
-                  { icon: 'cube-outline', text: 'NFT on TON blockchain' },
-                  { icon: 'shield-checkmark-outline', text: 'Verified organizer' },
+                  { icon: 'qr-code-outline', text: 'Vouch check-in' },
+                  ...(event.isVerifiedOrganizer ? [{ icon: 'shield-checkmark-outline', text: 'Verified organizer' }] : []),
                 ].map((t, i) => (
                   <View key={i} style={styles.trustItem}>
                     <Ionicons name={t.icon as any} size={18} color={C.primary} />

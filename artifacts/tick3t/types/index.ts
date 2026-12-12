@@ -12,6 +12,8 @@ export interface TicketTier {
   name: string;
   price: number;
   perks: string[];
+  remainingSupply?: number;
+  currency?: string;
 }
 
 export interface Event {
@@ -29,11 +31,14 @@ export interface Event {
   total: number;
   description: string;
   organizer: string;
+  organizerId?: string;
   isVerifiedOrganizer: boolean;
   tags: string[];
   amenities: string[];
   tiers: TicketTier[];
   featured?: boolean;
+  waitlistCount?: number;
+  currency?: string;
 }
 
 export type VaultItemCategory =

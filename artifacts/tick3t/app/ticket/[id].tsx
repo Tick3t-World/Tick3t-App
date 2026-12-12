@@ -64,21 +64,6 @@ export default function TicketDetailScreen() {
     }
   };
 
-  const handleAddToWallet = (wallet: 'Apple Wallet' | 'Google Wallet') => {
-    Alert.alert(
-      `Add to ${wallet}`,
-      `Your ${wallet} pass is ready in this demo. Production pass issuing is not connected yet, so no external wallet will open.`,
-      [{ text: 'Got it' }],
-    );
-  };
-
-  const walletOptions: ('Apple Wallet' | 'Google Wallet')[] =
-    Platform.OS === 'ios'
-      ? ['Apple Wallet']
-      : Platform.OS === 'android'
-        ? ['Google Wallet']
-        : ['Apple Wallet', 'Google Wallet'];
-
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
       {/* Header */}
@@ -171,55 +156,9 @@ export default function TicketDetailScreen() {
             <Text style={[styles.nftDesc, { color: C.textSecondary }]}>
               This ticket is a verified NFT secured on the TON blockchain. It is unique, tamper-proof, and transferable. Connect your TON wallet to claim full ownership.
             </Text>
-            <Pressable
-              style={[styles.walletBtn, { borderColor: '#6366F1' }]}
-              onPress={() => Alert.alert('Connect Wallet', 'TON wallet integration coming soon.')}
-            >
-              <Ionicons name="wallet-outline" size={14} color="#818CF8" />
-              <Text style={[styles.walletBtnText, { color: '#818CF8' }]}>Connect TON Wallet</Text>
-            </Pressable>
+
           </View>
         )}
-
-        {/* Device wallet actions */}
-        <View style={[styles.passCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <View style={styles.passHeader}>
-            <View style={[styles.passIcon, { backgroundColor: C.primary + '20' }]}>
-              <Ionicons name="phone-portrait-outline" size={20} color={C.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.passTitle, { color: C.text }]}>Keep your key close</Text>
-              <Text style={[styles.passDesc, { color: C.textMuted }]}>Save this ticket for quick access at the door.</Text>
-            </View>
-          </View>
-          <View style={styles.passActions}>
-            {walletOptions.map(wallet => (
-              <Pressable
-                key={wallet}
-                style={[
-                  styles.passButton,
-                  wallet === 'Apple Wallet'
-                    ? { backgroundColor: '#F8FAFC', borderColor: '#F8FAFC' }
-                    : { backgroundColor: '#1F2937', borderColor: '#374151' },
-                ]}
-                onPress={() => handleAddToWallet(wallet)}
-                testID={`add-to-${wallet === 'Apple Wallet' ? 'apple' : 'google'}-wallet`}
-              >
-                <Ionicons
-                  name={wallet === 'Apple Wallet' ? 'logo-apple' : 'logo-google'}
-                  size={16}
-                  color={wallet === 'Apple Wallet' ? '#050C18' : '#fff'}
-                />
-                <Text style={[styles.passButtonText, { color: wallet === 'Apple Wallet' ? '#050C18' : '#fff' }]}>
-                  Add to {wallet}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Text style={[styles.passDisclaimer, { color: C.textMuted }]}>
-            Demo pass only · Production wallet issuing is not connected
-          </Text>
-        </View>
 
         {/* Payment info */}
         <View style={[styles.payCard, { backgroundColor: C.card, borderColor: C.border }]}>
