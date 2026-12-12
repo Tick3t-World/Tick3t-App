@@ -181,6 +181,7 @@ export default function ProfileScreen() {
   };
 
   const menuItems = [
+    { icon: 'people-outline' as const, label: 'Party Animals', value: 'Friends and shared events', onPress: () => router.push('/party-animals') },
     ...(voucherAccess.isSuccess ? [{ icon: 'pricetag-outline' as const, label: 'Organizer vouchers', value: 'Manage promotions', onPress: () => router.push('/organizer-vouchers') }] : []),
     { icon: 'gift-outline' as const, label: 'Gift Cards & Vouchers', value: 'Manage gifts', onPress: () => router.push('/gift-cards') },
     {
