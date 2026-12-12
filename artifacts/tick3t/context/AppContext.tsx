@@ -26,6 +26,8 @@ export type MarketplaceListing = {
   tierName: string;
   originalPrice: number;
   resalePrice: number;
+  currency?: string;
+  sandboxResaleEligible?: boolean;
   seller: string;
   sellerVerified: boolean;
   sellerRating?: number;
@@ -65,7 +67,7 @@ interface AppContextValue {
   getWaitlistCount: (eventId: string) => number | undefined;
   refreshVault: () => Promise<void>;
   purchaseTicket: (event: Event, tierId: string, quantity: number) => Promise<PurchasedTicket>;
-  purchaseMarketplaceTicket: (listing: MarketplaceListing) => Promise<PurchasedTicket>;
+  refreshMarketplace: () => void;
   getTicketById: (id: string) => PurchasedTicket | undefined;
   getEventById: (id: string) => Event | undefined;
   getOrganizerEvents: (organizerId: string) => Event[];
@@ -287,9 +289,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     return ticket;
   }, [identity?.id, loadVault]);
 
-  const purchaseMarketplaceTicket = useCallback(async (listing: MarketplaceListing): Promise<PurchasedTicket> => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
-  }, []);
+  const refreshMarketplace = useCallback(() => setMarketplaceRevision(revision => revision + 1), []);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
     await authenticatedRequest('/marketplace/listings', { ticketId: ticket.id, askingPrice: resalePrice });
@@ -449,7 +449,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,
-      refreshVault, purchaseTicket, purchaseMarketplaceTicket, getTicketById, getEventById, getOrganizerEvents,
+      refreshVault, purchaseTicket, refreshMarketplace, getTicketById, getEventById, getOrganizerEvents,
       updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
       resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,

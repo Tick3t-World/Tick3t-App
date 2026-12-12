@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
+import { openBrowserAsync } from 'expo-web-browser';
+import { TICK3T_API_URL } from '@/constants/api';
+import { clearCheckoutKey, durableCheckoutKey } from '@/components/retailCheckoutKey';
 import { authenticatedRequest } from "@/context/AuthContext";
 import React, { useState, useMemo } from 'react';
 import {
@@ -25,6 +29,19 @@ const SORT_OPTIONS = [
   { label: 'Price ↓', value: 'price-desc' },
 ];
 
+interface ResaleCheckout {
+  paymentId: string;
+  listingId: string;
+  eventTitle: string;
+  status: 'pending' | 'completed' | 'failed' | 'reconciliation_required';
+  amount: string;
+  currency: string;
+  redirectUrl: string | null;
+}
+
+const resalePath = '/payments/smilepay/resale';
+const resaleScope = (id: string, minor: number) => `smilepay-resale:${id}:${minor}`;
+
 type MarketplaceViewMode = 'cards' | 'compact';
 
 function getPriceChange(listing: MarketplaceListing) {
@@ -35,9 +52,23 @@ function getPriceChange(listing: MarketplaceListing) {
 
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
-  const { isAuthenticated } = useAuth();
-  const { marketplace, purchaseMarketplaceTicket, cancelListing } = useApp();
+  const { isAuthenticated, user } = useAuth();
+  const { marketplace, refreshMarketplace, refreshVault, cancelListing } = useApp();
   const router = useRouter();
+
+  const { data: availability } = useQuery({
+    queryKey: ['smilepay-availability'],
+    queryFn: async () => {
+      const response = await fetch(TICK3T_API_URL + '/payments/smilepay/availability');
+      return response.ok ? await response.json() as { sandbox: boolean } : { sandbox: false };
+    },
+    staleTime: 60_000,
+  });
+  const sandbox = availability?.sandbox === true;
+  const pending = useQuery({
+    queryKey: ['smile-resale-checkouts', user?.id], enabled: !!user && sandbox,
+    queryFn: () => authenticatedRequest<{ checkouts: ResaleCheckout[] }>(resalePath),
+  });
 
   // Filters
   const [active, setActive] = useState('All');
@@ -132,6 +163,10 @@ export default function MarketplaceScreen() {
       Alert.alert('Your listing', 'Manage or cancel this listing from your Vault.');
       return;
     }
+    if (!sandbox || !listing.sandboxResaleEligible) {
+      Alert.alert('Paid checkout unavailable', 'This listing is unavailable for Smile&Pay sandbox checkout.');
+      return;
+    }
     requireAuth(() => setBuyTarget(listing));
   };
 
@@ -145,17 +180,48 @@ export default function MarketplaceScreen() {
 
   const closeBuyModal = () => { setBuyTarget(null); setBuyDone(false); };
 
-  const confirmBuy = async () => {
-    if (!buyTarget) return;
+  const checkResale = (paymentId: string) => authenticatedRequest<ResaleCheckout>(
+    resalePath + '/' + encodeURIComponent(paymentId) + '/check', {},
+  );
+
+  const runCheckout = async (action: () => Promise<ResaleCheckout>, openHosted: boolean, fromModal = false) => {
+    if (!user) return;
     setBuying(true);
     try {
-      await purchaseMarketplaceTicket(buyTarget);
-      setBuyDone(true);
-    } catch {
-      Alert.alert('Purchase failed', 'Something went wrong. Please try again.');
+      let checkout = await action();
+      if (openHosted && checkout.redirectUrl) {
+        await openBrowserAsync(checkout.redirectUrl);
+        checkout = await checkResale(checkout.paymentId);
+      }
+      if (checkout.status === 'completed' || checkout.status === 'failed') {
+        await clearCheckoutKey(user.id, resaleScope(checkout.listingId, Math.round(Number(checkout.amount) * 100))).catch(() => {});
+      }
+      if (checkout.status === 'completed') {
+        void refreshVault().catch(() => {});
+        if (fromModal) setBuyDone(true);
+        else router.push('/(tabs)/vault');
+      } else {
+        if (fromModal) closeBuyModal();
+        if (checkout.status === 'reconciliation_required') Alert.alert('Payment verified', 'Ticket transfer requires review.');
+        else if (checkout.status === 'failed') Alert.alert('Checkout ended', 'Payment failed or was cancelled.');
+        else Alert.alert('Payment pending', 'Return to Marketplace to check the payment.');
+      }
+    } catch (error) {
+      Alert.alert('Checkout unavailable', error instanceof Error ? error.message : 'Please try again.');
     } finally {
+      refreshMarketplace();
+      void pending.refetch();
       setBuying(false);
     }
+  };
+
+  const confirmBuy = async () => {
+    if (!buyTarget || !user) return;
+    const priceMinor = Math.round(buyTarget.resalePrice * 100);
+    await runCheckout(async () => {
+      const checkoutKey = await durableCheckoutKey(user.id, resaleScope(buyTarget.id, priceMinor));
+      return authenticatedRequest(resalePath, { listingId: buyTarget.id, priceMinor, checkoutKey });
+    }, true, true);
   };
 
   const handleSharePurchase = async () => {
@@ -241,6 +307,28 @@ export default function MarketplaceScreen() {
         </View>
       </View>
 
+      {sandbox && user && (pending.data?.checkouts.length || pending.isError) ? (
+        <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border, flexDirection: 'column', gap: 8 }]}>
+          <Text style={{ color: C.text, fontWeight: '700' }}>Sandbox resale checkouts</Text>
+          {pending.isError && <Pressable onPress={() => void pending.refetch()}>
+            <Text style={{ color: C.primary }}>Could not load checkouts. Retry</Text>
+          </Pressable>}
+          <ScrollView style={{ maxHeight: 170 }}>
+            {pending.data?.checkouts.map(checkout => <View key={checkout.paymentId} style={{ gap: 6, marginVertical: 4 }}>
+              <Text style={{ color: C.text }}>{checkout.eventTitle} · {checkout.currency} {checkout.amount}</Text>
+              {checkout.status === 'reconciliation_required' ? <Text style={{ color: C.textMuted }}>Ticket transfer requires review.</Text> :
+                <View style={{ flexDirection: 'row', gap: 14 }}>
+                  {checkout.redirectUrl && <Pressable disabled={buying} onPress={() => void runCheckout(async () => checkout, true)}>
+                    <Text style={{ color: C.primary }}>Open Smile&Pay</Text>
+                  </Pressable>}
+                  <Pressable disabled={buying} onPress={() => void runCheckout(() => checkResale(checkout.paymentId), false)}>
+                    <Text style={{ color: C.primary }}>Check payment</Text>
+                  </Pressable>
+                </View>}
+            </View>)}
+          </ScrollView>
+        </View>
+      ) : null}
       {/* Search bar + Filter button */}
       <View style={styles.searchRow}>
         <View style={[styles.searchWrap, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -699,7 +787,7 @@ export default function MarketplaceScreen() {
                     <View style={[styles.buyTrustRow, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
                       <Ionicons name="shield-checkmark-outline" size={14} color="#818CF8" />
                       <Text style={[styles.buyTrustText, { color: '#818CF8' }]}>
-                        Secured via Paynow · NFT transferred on TON blockchain
+                        Smile&Pay sandbox · Ticket transfers after payment verification
                       </Text>
                     </View>
                   </>
@@ -722,7 +810,7 @@ export default function MarketplaceScreen() {
                       ? <ActivityIndicator size="small" color="#fff" />
                       : <>
                           <Ionicons name="bag-check-outline" size={16} color="#fff" />
-                          <Text style={styles.confirmBuyText}>Buy Now · ${buyTarget?.resalePrice}</Text>
+                          <Text style={styles.confirmBuyText}>Pay in sandbox · {buyTarget?.currency ?? 'USD'} {buyTarget?.resalePrice.toFixed(2)}</Text>
                         </>
                     }
                   </Pressable>
