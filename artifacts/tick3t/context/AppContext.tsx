@@ -1,5 +1,7 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth, authenticatedGet, authenticatedRequest } from './AuthContext';
+import DeviceStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
 import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
 import {
@@ -538,9 +540,9 @@ interface AppContextValue {
   getOrganizerEvents: (organizerName: string) => Event[];
   updateUser: (u: Partial<User>) => void;
   addMarketplaceListing: (ticket: PurchasedTicket, resalePrice: number) => Promise<void>;
-  cancelListing: (listingId: string) => void;
+  cancelListing: (listingId: string) => Promise<void>;
   completeMarketplaceSale: (listingId: string) => Promise<number>;
-  transferTicket: (ticketId: string) => Promise<void>;
+  transferTicket: (ticketId: string, recipientEmail: string) => Promise<void>;
   toggleFollowOrganizer: (organizerName: string) => void;
   // Notifications
   notifications: AppNotification[];
@@ -562,8 +564,41 @@ const AppContext = createContext<AppContextValue | null>(null);
 // ── Provider ──────────────────────────────────────────────────────────────────
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [tickets, setTickets] = useState<PurchasedTicket[]>(INITIAL_VAULT_ITEMS);
-  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>(INITIAL_MARKETPLACE);
+  const {user, isLoading} = useAuth();
+  if (isLoading) return null;
+  return <AccountAppProvider key={user ? 'account:'+user.id : 'guest'} identity={user}>{children}</AccountAppProvider>;
+}
+
+function AccountAppProvider({ children, identity }: { children: React.ReactNode; identity: ReturnType<typeof useAuth>['user'] }) {
+  const prefix = 'tick3t.scoped.v1.' + (identity ? 'account.' + encodeURIComponent(identity.id) : 'guest') + '.';
+  const AsyncStorage = React.useMemo(() => ({
+    getItem: (key: string) => DeviceStorage.getItem(prefix + key),
+    setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
+    multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
+  }), [prefix]);
+  const [events, setEvents] = useState<Event[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadEvents() {
+      const all: Event[] = [];
+      const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
+      for (let page=1; ;page++) {
+        const response = await fetch(TICK3T_API_URL + '/events?limit=100&page='+page, {signal:controller.signal});
+        if (!response.ok) throw new Error('Event discovery unavailable');
+        const result = await response.json() as {events: Array<Omit<Partial<Event>,'category'> & {id:string; title:string; category:string}>; pagination:{totalPages:number}};
+        for (const row of result.events) {
+          all.push({...row, category:categories[row.category] ?? 'All', date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
+        }
+        if (page >= result.pagination.totalPages) break;
+      }
+      if (!controller.signal.aborted) setEvents(all);
+    }
+    loadEvents().catch(() => { if (!controller.signal.aborted) setEvents([]); });
+    return () => controller.abort();
+  }, []);
+  const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
+  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
+  const [marketplaceRevision, setMarketplaceRevision] = useState(0);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
   const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
@@ -571,59 +606,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
   const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
   const [joinedPools, setJoinedPools] = useState<Set<string>>(new Set());
-  const [notifications, setNotifications] = useState<AppNotification[]>(SEED_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(new Set());
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   // IDs optimistically hidden during the undo window in NotificationCenter
   const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
-  const [resaleBalance, setResaleBalance] = useState(INITIAL_RESALE_BALANCE);
+  const [resaleBalance, setResaleBalance] = useState(0);
   const [vaultBalanceHydrated, setVaultBalanceHydrated] = useState(false);
   const [user, setUser] = useState<User>({
-    id: '1',
-    name: 'Guest User',
-    email: 'guest@tick3t.com',
+    id: identity?.id ?? 'guest',
+    name: identity?.name ?? 'Guest User',
+    email: identity?.email ?? '',
     role: 'user',
     isVerified: false,
   });
 
   // Restore persisted state on mount
   useEffect(() => {
-    Promise.all([
-      AsyncStorage.getItem(TICKETS_KEY),
-      AsyncStorage.getItem(VAULT_SEED_MIGRATION_KEY),
-    ]).then(async ([raw, migrationFlag]) => {
-      try {
-        const stored: PurchasedTicket[] | null = raw === null ? null : JSON.parse(raw);
-        const hydration = prepareVaultHydration(stored, INITIAL_VAULT_ITEMS, migrationFlag === 'complete');
-        setTickets(hydration.items);
-        if (hydration.shouldPersist) {
-          await AsyncStorage.multiSet([
-            [TICKETS_KEY, JSON.stringify(hydration.items)],
-            [VAULT_SEED_MIGRATION_KEY, 'complete'],
-          ]);
+    let active = true;
+    if (identity) {
+      (async () => {
+        const owned: PurchasedTicket[] = [];
+        for (let page = 1; ; page++) {
+          const result = await authenticatedGet<{tickets: Array<Omit<Partial<PurchasedTicket>, 'status'> & {id:string; vaultStatus: PurchasedTicket['status']; status: string}>; pagination: {totalPages:number}}>('/tickets/vault?limit=100&page='+page);
+          for (const row of result.tickets) {
+            if (row.status === 'transferred') continue;
+            owned.push({...row, status:row.vaultStatus, quantity:1, totalPaid:0, keyCode:'', eventId:row.eventId ?? '', eventTitle:row.eventTitle ?? '', eventDate:row.eventDate ?? '', eventTime:row.eventTime ?? '', eventLocation:row.eventLocation ?? '', eventImage:row.eventImage ?? '', tierName:row.tierName ?? '', tierPrice:row.tierPrice ?? 0, purchasedAt:row.purchasedAt ?? '', holderName:row.holderName ?? '', isNFT:!!row.isNFT} as PurchasedTicket);
+          }
+          if (!active) return;
+          if (page >= result.pagination.totalPages) break;
         }
-      } catch { /* ignore corrupt data */ }
-    });
+        if (active) setTickets(owned);
+      })().catch(() => { if (active) setTickets([]); });
+    }
     AsyncStorage.getItem(USER_KEY).then(raw => {
-      if (raw) setUser(JSON.parse(raw));
+      if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
     });
-    AsyncStorage.getItem(MARKETPLACE_KEY).then(raw => {
-      if (raw) {
-        try {
-          const stored: MarketplaceListing[] = JSON.parse(raw);
-          const seedById = new Map(INITIAL_MARKETPLACE.map(listing => [listing.id, listing]));
-          setMarketplace(stored.map(listing => {
-            const refreshedSeed = seedById.get(listing.id);
-            return refreshedSeed ? { ...listing, ...refreshedSeed } : listing;
-          }));
-        } catch { /* ignore corrupt data */ }
+    return () => { active = false; };
+  }, [identity]);
+
+  useEffect(() => {
+    const marketController = new AbortController();
+    (async () => {
+      const listings: MarketplaceListing[] = [];
+      const ownIds = new Set<string>();
+      const categories: Record<string, EventCategory> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
+      for (let page=1; ;page++) {
+        const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page='+page,{signal:marketController.signal});
+        if (!response.ok) throw new Error('Marketplace unavailable');
+        const result = await response.json() as {listings: Array<Partial<MarketplaceListing> & {id:string; sellerId?:string; ticketId?:string}>; pagination:{totalPages:number}};
+        for (const row of result.listings) {
+          const own = !!identity && row.sellerId === identity.id;
+          if (own && row.ticketId) ownIds.add(row.ticketId);
+          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categories[row.eventCategory ?? ''] ?? 'Art & Culture',tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
+        }
+        if (page >= result.pagination.totalPages) break;
       }
-    });
-    AsyncStorage.getItem(LISTED_IDS_KEY).then(raw => {
-      if (raw) {
-        try { setListedTicketIds(new Set(JSON.parse(raw))); } catch { /* ignore */ }
-      }
-    });
+      if (!marketController.signal.aborted) {setMarketplace(listings);setListedTicketIds(ownIds);}
+    })().catch(() => {});
+    return () => marketController.abort();
+  }, [identity?.id, marketplaceRevision]);
+
+  useEffect(() => {
     AsyncStorage.getItem(FOLLOWING_KEY).then(raw => {
       if (raw) {
         try { setFollowedOrganizers(new Set(JSON.parse(raw))); } catch { /* ignore */ }
@@ -685,171 +729,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const purchaseTicket = useCallback(async (event: Event, tierId: string, quantity: number): Promise<PurchasedTicket> => {
-    const tier = event.tiers.find(t => t.id === tierId)!;
-    const ticket: PurchasedTicket = {
-      id: Date.now().toString(),
-      eventId: event.id,
-      eventTitle: event.title,
-      eventDate: event.date,
-      eventTime: event.time,
-      eventLocation: event.location,
-      eventImage: event.image,
-      tierName: tier.name,
-      tierPrice: tier.price,
-      quantity,
-      totalPaid: tier.price * quantity,
-      purchasedAt: new Date().toISOString(),
-      keyCode: `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${event.id}`,
-      holderName: user.name,
-      status: 'upcoming',
-      isNFT: true,
-        category: 'concert',
-    };
-    const updated = [...tickets, ticket];
-    setTickets(updated);
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updated));
-    return ticket;
-  }, [tickets, user]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const purchaseMarketplaceTicket = useCallback(async (listing: MarketplaceListing): Promise<PurchasedTicket> => {
-    if (listing.ticketId) throw new Error('You cannot purchase your own listing.');
-    const vaultCategory = normalizeVaultCategory(listing.vaultCategory);
-    const ticket: PurchasedTicket = {
-      id: Date.now().toString(),
-      eventId: listing.eventId,
-      eventTitle: listing.eventTitle,
-      eventDate: listing.eventDate,
-      eventTime: '',
-      eventLocation: listing.eventLocation,
-      eventImage: listing.eventImage,
-      tierName: listing.tierName,
-      tierPrice: listing.resalePrice,
-      quantity: listing.quantity,
-      totalPaid: listing.resalePrice * listing.quantity,
-      purchasedAt: new Date().toISOString(),
-      keyCode: listing.vaultAsset?.keyCode ?? `T3-${Math.random().toString(36).substring(2, 8).toUpperCase()}-${listing.eventId}`,
-      holderName: user?.name ?? 'Guest',
-      status: 'upcoming',
-      isNFT: listing.vaultAsset?.isNFT ?? true,
-      category: vaultCategory,
-      description: listing.vaultAsset?.description,
-      issuer: listing.vaultAsset?.issuer,
-      expiresAt: listing.vaultAsset?.expiresAt,
-      serialNumber: listing.vaultAsset?.serialNumber,
-    };
-    const updatedTickets = [...tickets, ticket];
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updatedTickets));
-
-    // Remove listing, update listedIds if it was a user listing
-    const updatedMarket = marketplace.filter(l => l.id !== listing.id);
-    const updatedIds = new Set(listedTicketIds);
-    if (listing.ticketId) updatedIds.delete(listing.ticketId);
-    await persistMarketplace(updatedMarket, updatedIds);
-
-    setTickets(updatedTickets);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    return ticket;
-  }, [tickets, user, marketplace, listedTicketIds, persistMarketplace]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
-    if (!canResellVaultCategory(ticket.category)) {
-      throw new Error('This Vault item cannot be listed for resale.');
-    }
-    // Resolve category from events
-    const event = MOCK_EVENTS.find(e => e.id === ticket.eventId);
-    const listing: MarketplaceListing = {
-      id: `user-${Date.now()}`,
-      eventId: ticket.eventId,
-      eventTitle: ticket.eventTitle,
-      eventDate: ticket.eventDate,
-      eventLocation: ticket.eventLocation,
-      eventImage: ticket.eventImage,
-      eventCategory: normalizeVaultCategory(ticket.category) === 'username'
-        ? 'Username'
-        : (event?.category as EventCategory) ?? 'Music Festival',
-      tierName: ticket.tierName,
-      originalPrice: ticket.tierPrice,
-      resalePrice,
-      seller: user?.name ?? 'You',
-      sellerVerified: user?.isVerified ?? false,
-      quantity: ticket.quantity,
-      listed: 'Just now',
-      ticketId: ticket.id,
-      vaultCategory: normalizeVaultCategory(ticket.category),
-      vaultAsset: {
-        description: ticket.description,
-        issuer: ticket.issuer,
-        expiresAt: ticket.expiresAt,
-        serialNumber: ticket.serialNumber,
-        isNFT: ticket.isNFT,
-        keyCode: ticket.keyCode,
-      },
-    };
-    const updatedMarket = [listing, ...marketplace];
-    const updatedIds = new Set([...listedTicketIds, ticket.id]);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    await persistMarketplace(updatedMarket, updatedIds);
-  }, [user, marketplace, listedTicketIds, persistMarketplace]);
+    await authenticatedRequest('/marketplace/listings', { ticketId: ticket.id, askingPrice: resalePrice });
+    setMarketplaceRevision(revision => revision + 1);
+  }, []);
 
   const cancelListing = useCallback(async (listingId: string) => {
-    const listing = marketplace.find(l => l.id === listingId);
-    const updatedMarket = marketplace.filter(l => l.id !== listingId);
-    const updatedIds = new Set(listedTicketIds);
-    if (listing?.ticketId) updatedIds.delete(listing.ticketId);
-    setMarketplace(updatedMarket);
-    setListedTicketIds(updatedIds);
-    await persistMarketplace(updatedMarket, updatedIds);
-  }, [marketplace, listedTicketIds, persistMarketplace]);
+    await authenticatedRequest('/marketplace/' + encodeURIComponent(listingId), undefined, 'DELETE');
+    setMarketplaceRevision(revision => revision + 1);
+  }, []);
 
   const completeMarketplaceSale = useCallback(async (listingId: string) => {
-    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
-    const listing = marketplace.find(item => item.id === listingId);
-    if (!listing?.ticketId) throw new Error('Only your own active listing can be completed.');
-    const proceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
-    const nextTickets = tickets.filter(item => item.id !== listing.ticketId);
-    const nextMarketplace = marketplace.filter(item => item.id !== listingId);
-    const nextListedIds = new Set(listedTicketIds);
-    nextListedIds.delete(listing.ticketId);
-    const nextBalance = Math.round((resaleBalance + proceeds) * 100) / 100;
-    await AsyncStorage.multiSet([
-      [TICKETS_KEY, JSON.stringify(nextTickets)],
-      [MARKETPLACE_KEY, JSON.stringify(nextMarketplace)],
-      [LISTED_IDS_KEY, JSON.stringify([...nextListedIds])],
-      [RESALE_BALANCE_KEY, String(nextBalance)],
-    ]);
-    setTickets(nextTickets);
-    setMarketplace(nextMarketplace);
-    setListedTicketIds(nextListedIds);
-    setResaleBalance(nextBalance);
-    return proceeds;
-  }, [vaultBalanceHydrated, marketplace, tickets, listedTicketIds, resaleBalance]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
-  const transferTicket = useCallback(async (ticketId: string) => {
-    const ticket = tickets.find(item => item.id === ticketId);
-    if (!ticket || normalizeVaultCategory(ticket.category) !== 'concert') {
-      throw new Error('Only event tickets can be transferred.');
-    }
-    // Remove ticket from vault; if listed, also remove that listing
-    const listing = marketplace.find(l => l.ticketId === ticketId);
-    const updatedTickets = tickets.filter(t => t.id !== ticketId);
-    setTickets(updatedTickets);
-    await AsyncStorage.setItem(TICKETS_KEY, JSON.stringify(updatedTickets));
-    if (listing) {
-      const updatedMarket = marketplace.filter(l => l.id !== listing.id);
-      const updatedIds = new Set(listedTicketIds);
-      updatedIds.delete(ticketId);
-      setMarketplace(updatedMarket);
-      setListedTicketIds(updatedIds);
-      await persistMarketplace(updatedMarket, updatedIds);
-    }
-  }, [tickets, marketplace, listedTicketIds, persistMarketplace]);
+  const transferTicket = useCallback(async (ticketId: string, recipientEmail: string) => {
+    await authenticatedRequest('/tickets/' + encodeURIComponent(ticketId) + '/transfer', { toEmail: recipientEmail });
+    setTickets(owned => owned.filter(ticket => ticket.id !== ticketId));
+  }, []);
 
   const getTicketById = useCallback((id: string) => tickets.find(t => t.id === id), [tickets]);
-  const getEventById = useCallback((id: string) => MOCK_EVENTS.find(e => e.id === id), []);
+  const getEventById = useCallback((id: string) => events.find(e => e.id === id), [events]);
   const getOrganizerEvents = useCallback((organizerName: string) =>
-    MOCK_EVENTS.filter(e => e.organizer === organizerName), []);
+    events.filter(e => e.organizer === organizerName), [events]);
 
   const connectSocial = useCallback((platform: string, handle: string) => {
     setConnectedSocials(prev => {
@@ -960,14 +869,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
-    const normalizedDetails = payoutDetails.trim();
-    if (!normalizedDetails) throw new Error('Payout details are required.');
-    if (!vaultBalanceHydrated) throw new Error('Your resale balance is still loading.');
-
-    const nextBalance = calculateBalanceAfterWithdrawal(resaleBalance, amount);
-    await AsyncStorage.setItem(RESALE_BALANCE_KEY, String(nextBalance));
-    setResaleBalance(nextBalance);
-  }, [resaleBalance, vaultBalanceHydrated]);
+    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  }, []);
 
   const toggleFollowOrganizer = useCallback((organizerName: string) => {
     setFollowedOrganizers(prev => {
@@ -991,7 +894,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AppContext.Provider value={{
-      events: MOCK_EVENTS, tickets, user, marketplace, listedTicketIds, followedOrganizers,
+      events, tickets, user, marketplace, listedTicketIds, followedOrganizers,
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist, joinedPools,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist, joinPool,
       getWaitlistCount, getPoolData,

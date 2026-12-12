@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import CheckoutRecovery from './CheckoutRecovery';
 import {durableCheckoutKey} from './retailCheckoutKey';
 import RetailCheckoutStatus from './RetailCheckoutStatus';
@@ -12,7 +13,7 @@ function PaidCheckout({product:p,userId}:{product:Product;userId:string}){
  const [paymentId,setPaymentId]=useState('');
  const {colors:C}=useTheme();const [email,E]=useState(''),[message,M]=useState(''),[busy,B]=useState(false),[notice,N]=useState('');
  const attempt=useRef<{fingerprint:string;key:string}|null>(null),lock=useRef(false);
- const base='https://api.tick3t.club/gifts/retail-checkout';
+ const base=TICK3T_API_URL + '/gifts/retail-checkout';
  const availability=useQuery({queryKey:['retail-checkout-availability',userId],queryFn:()=>customFetch<{preparationAvailable:boolean}>(base+'/availability',{responseType:'json'}),retry:false,gcTime:0});
  async function prepare(){if(lock.current||!availability.data?.preparationAvailable)return;lock.current=true;B(true);N('');
  try{const purchase={productId:p.id,recipientEmail:email.trim(),...(p.kind==='stored_value'&&message?{message}:{})};const fingerprint=JSON.stringify(purchase);const key=await durableCheckoutKey(userId,p.id);attempt.current={fingerprint,key};const result=await customFetch<{paymentId:string;amountMinor:number;currency:string}>(base+'/prepare',{method:'POST',responseType:'json',body:JSON.stringify({kind:p.kind==='stored_value'?'branded':'paid_voucher',key,purchase})});setPaymentId(result.paymentId);N('Test order '+result.paymentId+' prepared for '+result.currency+' '+(result.amountMinor/100).toFixed(2)+'. No payment collected.');}catch{N('Preparation not confirmed. Retry unchanged details.');}finally{lock.current=false;B(false);}}
@@ -23,11 +24,11 @@ function PaidCheckout({product:p,userId}:{product:Product;userId:string}){
 export default function RetailGiftCatalogue(){
  const {user}=useAuth();
  const [claiming,setClaiming]=useState(false),[notice,setNotice]=useState('');
- async function claim(id:string){if(claiming)return;setClaiming(true);setNotice('');try{await customFetch("https://api.tick3t.club/gifts/retail-vouchers/"+encodeURIComponent(id)+"/claim",{method:"POST",responseType:"json",body:JSON.stringify({})});setNotice('Voucher claimed or already owned. Redemption is not yet available.');}catch{setNotice('Unable to claim. Sign in with a verified account and check campaign availability.');}finally{setClaiming(false);}}
+ async function claim(id:string){if(claiming)return;setClaiming(true);setNotice('');try{await customFetch(TICK3T_API_URL + "/gifts/retail-vouchers/"+encodeURIComponent(id)+"/claim",{method:"POST",responseType:"json",body:JSON.stringify({})});setNotice('Voucher claimed or already owned. Redemption is not yet available.');}catch{setNotice('Unable to claim. Sign in with a verified account and check campaign availability.');}finally{setClaiming(false);}}
  const {colors:C}=useTheme();
  const [search,setSearch]=useState(''),[kind,setKind]=useState(''),[page,setPage]=useState(1),[expanded,setExpanded]=useState<string[]>([]);
  const query='?page='+page+(search.trim()?'&search='+encodeURIComponent(search.trim()):'')+(kind?'&kind='+encodeURIComponent(kind):'');
- const catalogue=useQuery({queryKey:['retail-gifts',search,kind,page],queryFn:()=>customFetch<{products:Product[];hasMore:boolean}>('https://api.tick3t.club/merchants/catalogue'+query,{responseType:'json'}),retry:false});
+ const catalogue=useQuery({queryKey:['retail-gifts',search,kind,page],queryFn:()=>customFetch<{products:Product[];hasMore:boolean}>(TICK3T_API_URL + '/merchants/catalogue'+query,{responseType:'json'}),retry:false});
  const button=(title:string,action:()=>void,disabled=false,selected=false)=><Pressable key={title} accessibilityRole="button" accessibilityState={{disabled,selected}} disabled={disabled} onPress={action} style={{padding:12,borderWidth:1,borderColor:selected?C.primary:C.border,borderRadius:12,opacity:disabled?0.5:1}}><Text style={{color:selected?C.primary:C.text,fontWeight:'700'}}>{title}</Text></Pressable>;
  return <View style={{gap:12}}><Text style={{color:C.text,fontSize:24,fontWeight:'800'}}>Shop merchant gifts</Text>{!!notice&&<Text accessibilityLiveRegion="polite" style={{color:C.text}}>{notice}</Text>}<Text style={{color:C.textSecondary}}>Discover branded gifts and vouchers from participating businesses.</Text><TextInput accessibilityLabel="Search merchant gifts" placeholder="Search stores or gifts" placeholderTextColor={C.textSecondary} value={search} maxLength={100} onChangeText={v=>{setSearch(v);setPage(1);setExpanded([]);}} style={{borderWidth:1,borderColor:C.border,borderRadius:12,padding:12,color:C.text}}/>
  <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{[{id:'',name:'All gifts'},{id:'stored_value',name:'Gift cards'},{id:'paid_voucher',name:'Paid vouchers'},{id:'promotional_voucher',name:'Promotions'}].map(k=>button(k.name,()=>{setKind(k.id);setPage(1);setExpanded([]);},false,kind===k.id))}</View>

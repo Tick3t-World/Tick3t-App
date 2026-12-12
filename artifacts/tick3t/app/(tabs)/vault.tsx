@@ -74,33 +74,38 @@ function TransferModal({
   visible: boolean;
   ticket: PurchasedTicket | null;
   onClose: () => void;
-  onConfirm: (ticketId: string, recipient: string) => void;
+  onConfirm: (ticketId: string, recipient: string) => Promise<void>;
 }) {
   const { colors: C } = useTheme();
   const [recipient, setRecipient] = useState('');
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
   const [error, setError] = useState('');
 
-  const reset = () => { setRecipient(''); setLoading(false); setDone(false); setError(''); };
-  const handleClose = () => { reset(); onClose(); };
+  const handleClose = () => {
+    if (loading) return;
+    setRecipient('');
+    setError('');
+    onClose();
+  };
 
   const handleSend = async () => {
-    const val = recipient.trim();
-    if (!val) { setError('Enter an email address or TON wallet address.'); return; }
-    if (!val.includes('@') && !val.startsWith('EQ') && !val.startsWith('UQ')) {
-      setError('Enter a valid email or TON wallet address (starts with EQ… or UQ…).');
+    if (loading || !ticket) return;
+    const email = recipient.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setError('Enter the email address on the recipient’s Tick3t account.');
       return;
     }
     setError('');
     setLoading(true);
-    await new Promise(r => setTimeout(r, 1400));
-    setLoading(false);
-    setDone(true);
-    setTimeout(() => {
-      onConfirm(ticket!.id, val);
-      handleClose();
-    }, 1600);
+    try {
+      await onConfirm(ticket.id, email);
+      setRecipient('');
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not transfer this ticket.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (!ticket) return null;
@@ -112,76 +117,62 @@ function TransferModal({
         <View style={[styles.sheet, { backgroundColor: C.card }]}>
           <View style={[styles.handle, { backgroundColor: C.border }]} />
 
-          {done ? (
-            <View style={styles.doneWrap}>
-              <View style={[styles.doneCircle, { backgroundColor: '#22c55e22' }]}>
-                <Ionicons name="checkmark-circle" size={52} color="#22c55e" />
-              </View>
-              <Text style={[styles.doneTitle, { color: C.text }]}>Transfer Sent!</Text>
-              <Text style={[styles.doneSub, { color: C.textMuted }]}>
-                Your ticket for {ticket.eventTitle} has been transferred to{'\n'}
-                <Text style={{ color: C.text, fontWeight: '700' }}>{recipient.trim()}</Text>
+          <Text style={[styles.modalTitle, { color: C.text }]}>Transfer Ticket</Text>
+          <Text style={[styles.modalSub, { color: C.textMuted }]}>
+            Send your ticket to another Tick3t account using its email address.
+          </Text>
+
+          <View style={[styles.ticketSummary, { backgroundColor: C.background, borderColor: C.border }]}>
+            <Image source={{ uri: ticket.eventImage }} style={styles.summaryImage} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.summaryTitle, { color: C.text }]} numberOfLines={1}>
+                {ticket.eventTitle}
+              </Text>
+              <Text style={[styles.summarySub, { color: C.textMuted }]}>
+                {ticket.tierName} · ×{ticket.quantity}
               </Text>
             </View>
-          ) : (
-            <>
-              <Text style={[styles.modalTitle, { color: C.text }]}>Transfer Ticket</Text>
-              <Text style={[styles.modalSub, { color: C.textMuted }]}>
-                Send your ticket to another Tick3t user or TON wallet address. This cannot be undone.
-              </Text>
+          </View>
 
-              <View style={[styles.ticketSummary, { backgroundColor: C.background, borderColor: C.border }]}>
-                <Image source={{ uri: ticket.eventImage }} style={styles.summaryImage} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.summaryTitle, { color: C.text }]} numberOfLines={1}>
-                    {ticket.eventTitle}
-                  </Text>
-                  <Text style={[styles.summarySub, { color: C.textMuted }]}>
-                    {ticket.tierName} · ×{ticket.quantity}
-                  </Text>
-                </View>
-              </View>
+          <Text style={[styles.inputLabel, { color: C.textMuted }]}>Recipient</Text>
+          <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
+            <Ionicons name="person-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
+            <TextInput
+              style={[styles.input, { color: C.text }]}
+              placeholder="Email address"
+              editable={!loading}
+              placeholderTextColor={C.textMuted}
+              value={recipient}
+              onChangeText={t => { setRecipient(t); setError(''); }}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              autoCorrect={false}
+            />
+          </View>
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-              <Text style={[styles.inputLabel, { color: C.textMuted }]}>Recipient</Text>
-              <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
-                <Ionicons name="person-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
-                <TextInput
-                  style={[styles.input, { color: C.text }]}
-                  placeholder="Email or TON wallet (EQ…)"
-                  placeholderTextColor={C.textMuted}
-                  value={recipient}
-                  onChangeText={t => { setRecipient(t); setError(''); }}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  autoCorrect={false}
-                />
-              </View>
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          <View style={[styles.warnBox, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B40' }]}>
+            <Ionicons name="warning-outline" size={14} color="#F59E0B" />
+            <Text style={[styles.warnText, { color: '#F59E0B' }]}>
+              Transferred tickets are permanently removed from your Vault.
+            </Text>
+          </View>
 
-              <View style={[styles.warnBox, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B40' }]}>
-                <Ionicons name="warning-outline" size={14} color="#F59E0B" />
-                <Text style={[styles.warnText, { color: '#F59E0B' }]}>
-                  Transferred tickets are permanently removed from your Vault.
-                </Text>
-              </View>
-
-              <View style={styles.modalActions}>
-                <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
-                  <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.transferBtn, loading && { opacity: 0.7 }]}
-                  onPress={handleSend}
-                  disabled={loading}
-                >
-                  {loading
-                    ? <ActivityIndicator color="#fff" size="small" />
-                    : <Text style={styles.transferBtnText}>Transfer →</Text>
-                  }
-                </Pressable>
-              </View>
-            </>
-          )}
+          <View style={styles.modalActions}>
+            <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
+              <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.transferBtn, loading && { opacity: 0.7 }]}
+              onPress={handleSend}
+              disabled={loading}
+            >
+              {loading
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={styles.transferBtnText}>Transfer →</Text>
+              }
+            </Pressable>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -923,13 +914,17 @@ export default function VaultScreen() {
     }
   };
 
-  const handleCancelListing = (listingId: string) => {
-    cancelListing(listingId);
-    showSuccess('Listing cancelled. Ticket returned to your Vault.');
+  const handleCancelListing = async (listingId: string) => {
+    try {
+      await cancelListing(listingId);
+      showSuccess('Listing cancelled. Ticket returned to your Vault.');
+    } catch (error) {
+      showSuccess(error instanceof Error ? error.message : 'Could not cancel this listing.');
+    }
   };
 
   const handleTransferConfirm = async (ticketId: string, recipient: string) => {
-    await transferTicket(ticketId);
+    await transferTicket(ticketId, recipient);
     showSuccess(`Ticket transferred to ${recipient}.`);
   };
 

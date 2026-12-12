@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React,{useState} from 'react';
 import {View,Text,TextInput,Pressable,ScrollView,Share,Alert} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -7,7 +8,7 @@ import {customFetch} from '@workspace/api-client-react';
 import {useAuth} from '@/context/AuthContext';
 import {useTheme} from '@/context/ThemeContext';
 
-const api=<T,>(path:string,body?:object)=>customFetch<T>('https://api.tick3t.club'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
+const api=<T,>(path:string,body?:object)=>customFetch<T>(TICK3T_API_URL+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 function localDate(value:string):Date|null {
  const m=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
  if(!m)return null;

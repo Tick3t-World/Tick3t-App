@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import RetailOrderHistory from '@/components/RetailOrderHistory';
 import RetailVoucherWallet from '@/components/RetailVoucherWallet';
 import {Image as BrandedImage} from 'react-native';
@@ -12,7 +13,7 @@ import { customFetch } from '@workspace/api-client-react';
 import { useAuth } from '@/context/AuthContext';
 type Gift = { brandedProductSnapshot?:{title:string;terms:string;brandColor:string;accentColor:string;logoUrl:string|null;backgroundUrl:string|null}|null; scope?:string; merchantRestrictions?:{merchant:{id:string;displayName:string;status:string}}[]; id:string; currency:string; originalMinor:number; balanceMinor?:number; design:string; recipientEmail?: string; claimed?: boolean; notificationSubmittedAt?: string | null; notificationFailedAt?: string | null; expiresAt?:string|null; revokedAt?:string|null; entries?:{id:string;deltaMinor:number;kind:string;createdAt:string}[] };
 const money=(minor:number,currency:string)=>currency+' '+(minor/100).toFixed(2);
-const giftApi=<T,>(path:string,body?:object)=>customFetch<T>('https://api.tick3t.club/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
+const giftApi=<T,>(path:string,body?:object)=>customFetch<T>(TICK3T_API_URL + '/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 import { View, Text, ScrollView, Pressable, TextInput, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
