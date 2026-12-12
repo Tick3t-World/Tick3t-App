@@ -18,16 +18,17 @@ async function clearRefresh() {
 }
 let tokens: Tokens | null = null;
 let renewal: Promise<Tokens> | null = null;
-async function request<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch(API + path, {method: body ? 'POST' : 'GET', headers: {...(body ? {'Content-Type':'application/json'} : {}), ...(tokens ? {Authorization:'Bearer '+tokens.accessToken} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+async function request<T>(path: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
+  const response = await fetch(API + path, {method, headers: {...(body ? {'Content-Type':'application/json'} : {}), ...(tokens ? {Authorization:'Bearer '+tokens.accessToken} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
   if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Request failed'); }
+  if (response.status === 204) return undefined as T;
   return response.json();
 }
 export async function requestPasswordReset(email: string) {
   await request('/auth/forgot-password', { email });
 }
 setBaseUrl('https://tick3t.club');
-setAuthTokenGetter(async () => {
+async function getAccessToken() {
   const current = tokens;
   if (!current) return null;
   // Refresh on a conservative interval without depending on native base64 decoding.
@@ -38,20 +39,16 @@ setAuthTokenGetter(async () => {
     tokens = next; renewAt = Date.now() + 10*60*1000; return next;
   }).finally(() => {renewal = null;});
   return (await renewal).accessToken;
-});
-export async function authenticatedGet<T>(path: string): Promise<T> {
-  const current = tokens;
-  if (!current) throw new Error('Sign in first');
-  if (Date.now() >= renewAt) {
-    if (!renewal) renewal = request<Tokens>('/auth/refresh', {refreshToken:current.refreshToken}).then(async next => {
-      if (tokens !== current) throw new Error('Session changed');
-      await saveRefresh(next.refreshToken);
-      tokens = next; renewAt = Date.now() + 10*60*1000; return next;
-    }).finally(() => {renewal = null;});
-    await renewal;
-  }
-  if (!tokens) throw new Error('Session ended');
-  return request<T>(path);
+}
+setAuthTokenGetter(getAccessToken);
+
+export async function authenticatedRequest<T>(path: string, body?: object, method?: string): Promise<T> {
+  if (!(await getAccessToken()) || !tokens) throw new Error('Sign in first');
+  return request<T>(path, body, method);
+}
+
+export function authenticatedGet<T>(path: string): Promise<T> {
+  return authenticatedRequest<T>(path);
 }
 let renewAt = 0;
 function mapUser(u: ServerUser): AuthUser {

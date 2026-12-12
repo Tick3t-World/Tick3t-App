@@ -1,6 +1,6 @@
 import { TICK3T_API_URL } from '@/constants/api';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { useAuth, authenticatedGet } from './AuthContext';
+import { useAuth, authenticatedGet, authenticatedRequest } from './AuthContext';
 import DeviceStorage from '@react-native-async-storage/async-storage';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
 import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
@@ -540,9 +540,9 @@ interface AppContextValue {
   getOrganizerEvents: (organizerName: string) => Event[];
   updateUser: (u: Partial<User>) => void;
   addMarketplaceListing: (ticket: PurchasedTicket, resalePrice: number) => Promise<void>;
-  cancelListing: (listingId: string) => void;
+  cancelListing: (listingId: string) => Promise<void>;
   completeMarketplaceSale: (listingId: string) => Promise<number>;
-  transferTicket: (ticketId: string) => Promise<void>;
+  transferTicket: (ticketId: string, recipientEmail: string) => Promise<void>;
   toggleFollowOrganizer: (organizerName: string) => void;
   // Notifications
   notifications: AppNotification[];
@@ -598,6 +598,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
   const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
+  const [marketplaceRevision, setMarketplaceRevision] = useState(0);
   const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
   const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
@@ -641,6 +642,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     AsyncStorage.getItem(USER_KEY).then(raw => {
       if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
     });
+    return () => { active = false; };
+  }, [identity]);
+
+  useEffect(() => {
     const marketController = new AbortController();
     (async () => {
       const listings: MarketplaceListing[] = [];
@@ -657,8 +662,12 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         }
         if (page >= result.pagination.totalPages) break;
       }
-      if (active) {setMarketplace(listings);setListedTicketIds(ownIds);}
-    })().catch(() => {if(active){setMarketplace([]);setListedTicketIds(new Set());}});
+      if (!marketController.signal.aborted) {setMarketplace(listings);setListedTicketIds(ownIds);}
+    })().catch(() => {});
+    return () => marketController.abort();
+  }, [identity?.id, marketplaceRevision]);
+
+  useEffect(() => {
     AsyncStorage.getItem(FOLLOWING_KEY).then(raw => {
       if (raw) {
         try { setFollowedOrganizers(new Set(JSON.parse(raw))); } catch { /* ignore */ }
@@ -711,7 +720,6 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         if (Number.isFinite(storedBalance) && storedBalance >= 0) setResaleBalance(storedBalance);
       }
     }).finally(() => setVaultBalanceHydrated(true));
-    return () => { active = false; marketController.abort(); };
   }, []);
 
   // Helper: persist marketplace + listedIds together
@@ -729,19 +737,22 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+    await authenticatedRequest('/marketplace/listings', { ticketId: ticket.id, askingPrice: resalePrice });
+    setMarketplaceRevision(revision => revision + 1);
   }, []);
 
   const cancelListing = useCallback(async (listingId: string) => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+    await authenticatedRequest('/marketplace/' + encodeURIComponent(listingId), undefined, 'DELETE');
+    setMarketplaceRevision(revision => revision + 1);
   }, []);
 
   const completeMarketplaceSale = useCallback(async (listingId: string) => {
     throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
   }, []);
 
-  const transferTicket = useCallback(async (ticketId: string) => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+  const transferTicket = useCallback(async (ticketId: string, recipientEmail: string) => {
+    await authenticatedRequest('/tickets/' + encodeURIComponent(ticketId) + '/transfer', { toEmail: recipientEmail });
+    setTickets(owned => owned.filter(ticket => ticket.id !== ticketId));
   }, []);
 
   const getTicketById = useCallback((id: string) => tickets.find(t => t.id === id), [tickets]);
