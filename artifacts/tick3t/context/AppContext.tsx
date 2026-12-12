@@ -63,6 +63,7 @@ interface AppContextValue {
   toggleWaitlist: (eventId: string) => Promise<void>;
   toggleWatchlist: (eventId: string) => Promise<void>;
   getWaitlistCount: (eventId: string) => number | undefined;
+  refreshVault: () => Promise<void>;
   purchaseTicket: (event: Event, tierId: string, quantity: number) => Promise<PurchasedTicket>;
   purchaseMarketplaceTicket: (listing: MarketplaceListing) => Promise<PurchasedTicket>;
   getTicketById: (id: string) => PurchasedTicket | undefined;
@@ -175,6 +176,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       if (page >= result.pagination.totalPages) return owned;
     }
   }, []);
+
+  const refreshVault = useCallback(async () => {
+    setTickets(await loadVault());
+  }, [loadVault]);
 
   useEffect(() => {
     if (!identity) return;
@@ -444,7 +449,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,
-      purchaseTicket, purchaseMarketplaceTicket, getTicketById, getEventById, getOrganizerEvents,
+      refreshVault, purchaseTicket, purchaseMarketplaceTicket, getTicketById, getEventById, getOrganizerEvents,
       updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
       resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,

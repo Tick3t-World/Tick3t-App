@@ -10,7 +10,7 @@ import { Colors } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
 import { useApp } from '@/context/AppContext';
 import type { Event } from '@/types';
-import { getAvailabilityPercent } from '@/utils/format';
+import SmileTicketCheckout from '@/components/SmileTicketCheckout';
 import GiftCheckoutPreview from '@/components/GiftCheckoutPreview';
 
 export default function EventDetailScreen() {
@@ -71,7 +71,7 @@ export default function EventDetailScreen() {
   const soldOut = event.available === 0;
   const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[],currency:event.currency};
   const total = tier.price * quantity;
-  const availPct = getAvailabilityPercent(event.available, event.total);
+  const availPct = event.total > 0 ? Math.min(100, event.attendees / event.total * 100) : 0;
   const almostGone = !soldOut && availPct >= 70;
   const inWaitlist = joinedWaitlist.has(event.id);
   const isWatched = watchlist.has(event.id);
@@ -89,10 +89,6 @@ export default function EventDetailScreen() {
   };
 
   const handleBuy = async () => {
-    if (!tier.id || tier.price > 0) {
-      Alert.alert('Checkout unavailable', 'Paid checkout is currently unavailable for this event.');
-      return;
-    }
     if (!isAuthenticated) {
       Alert.alert(
         'Sign in to buy tickets',
@@ -386,6 +382,17 @@ export default function EventDetailScreen() {
           )}
         </View>
 
+        <View style={{ marginHorizontal: 20, marginBottom: 20 }}>
+          <SmileTicketCheckout
+            eventId={event.id}
+            tierId={tier.id}
+            quantity={quantity}
+            paidTier={tier.price > 0}
+            canBuy={!!tier.id && quantity <= (tier.remainingSupply ?? event.available)}
+            textColor={C.textMuted}
+            actionColor={C.primary}
+          />
+        </View>
         <View style={{ height: 120 }} />
       </ScrollView>
 
@@ -404,7 +411,7 @@ export default function EventDetailScreen() {
               <Text style={styles.buyBtnText}>Browse Resale →</Text>
             </Pressable>
           </>
-        ) : (
+        ) : tier.price === 0 && (
           <>
             <View>
               <Text style={[styles.buyTotal, { color: C.text }]}>${total}</Text>
