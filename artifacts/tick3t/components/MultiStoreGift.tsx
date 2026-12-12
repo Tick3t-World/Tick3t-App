@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import CheckoutRecovery from './CheckoutRecovery';
 import {durableCheckoutKey} from './retailCheckoutKey';
 import RetailCheckoutStatus from './RetailCheckoutStatus';
@@ -8,7 +9,7 @@ import {customFetch} from '@workspace/api-client-react';
 import {useTheme} from '@/context/ThemeContext';
 import {useAuth} from '@/context/AuthContext';
 type Merchant={id:string;displayName:string;country:string};
-const api=<T,>(path:string,body?:object)=>customFetch<T>('https://api.tick3t.club/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
+const api=<T,>(path:string,body?:object)=>customFetch<T>(TICK3T_API_URL + '/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 export default function MultiStoreGift(){
  const {user}=useAuth();const {colors:C}=useTheme();
  return user&&!user.id.startsWith('user-')?<GiftForm key={user.id} userId={user.id}/>:<Text style={{color:C.textSecondary}}>Sign in with your central Tick3t account to create a multi-store gift.</Text>;

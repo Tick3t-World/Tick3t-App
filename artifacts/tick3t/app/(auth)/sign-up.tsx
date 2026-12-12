@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, Pressable, StyleSheet,
-  KeyboardAvoidingView, Platform, ScrollView, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, Alert, type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,6 +9,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthContext';
 import Logo from '@/components/Logo';
+
+function Field({ icon, extra, ...input }: TextInputProps & {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  extra?: React.ReactNode;
+}) {
+  return (
+    <View style={[styles.fieldWrap, { borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(255,255,255,0.05)' }]}>
+      <Ionicons name={icon} size={18} color="rgba(255,255,255,0.4)" style={styles.fieldIcon} />
+      <TextInput
+        style={styles.input}
+        placeholderTextColor="rgba(255,255,255,0.3)"
+        autoCapitalize="none"
+        autoCorrect={false}
+        {...input}
+      />
+      {extra}
+    </View>
+  );
+}
 
 export default function SignUpScreen() {
   const { signUp } = useAuth();
@@ -27,32 +46,15 @@ export default function SignUpScreen() {
     if (password !== confirmPassword) { Alert.alert('Password mismatch', 'Passwords do not match.'); return; }
     setLoading(true);
     try {
-      await signUp(name, email.trim(), password);
+      await signUp(name.trim(), email.trim(), password);
       router.replace('/(tabs)');
+      Alert.alert('Account created', 'Check your inbox for a link to verify your email.');
     } catch (e: any) {
       Alert.alert('Sign Up Failed', e.message);
     } finally {
       setLoading(false);
     }
   };
-
-  const Field = ({ icon, placeholder, value, onChangeText, secure, keyboard, extra }: any) => (
-    <View style={[styles.fieldWrap, { borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(255,255,255,0.05)' }]}>
-      <Ionicons name={icon} size={18} color="rgba(255,255,255,0.4)" style={styles.fieldIcon} />
-      <TextInput
-        style={styles.input}
-        placeholder={placeholder}
-        placeholderTextColor="rgba(255,255,255,0.3)"
-        secureTextEntry={secure && !showPassword}
-        keyboardType={keyboard ?? 'default'}
-        autoCapitalize={keyboard === 'email-address' ? 'none' : 'words'}
-        autoCorrect={false}
-        value={value}
-        onChangeText={onChangeText}
-      />
-      {extra}
-    </View>
-  );
 
   return (
     <View style={{ flex: 1 }}>
@@ -78,21 +80,21 @@ export default function SignUpScreen() {
               <Text style={styles.heading}>Create account</Text>
               <Text style={styles.subheading}>Join thousands of event-goers on Tick3t</Text>
 
-              <Field icon="person-outline" placeholder="Full name" value={name} onChangeText={setName} />
-              <Field icon="mail-outline" placeholder="Email address" value={email} onChangeText={setEmail} keyboard="email-address" />
+              <Field icon="person-outline" placeholder="Full name" value={name} onChangeText={setName} autoCapitalize="words" />
+              <Field icon="mail-outline" placeholder="Email address" value={email} onChangeText={setEmail} keyboardType="email-address" />
               <Field
                 icon="lock-closed-outline"
-                placeholder="Password (min. 6 chars)"
+                placeholder="Password (min. 8 chars)"
                 value={password}
                 onChangeText={setPassword}
-                secure
+                secureTextEntry={!showPassword}
                 extra={
                   <Pressable onPress={() => setShowPassword(v => !v)}>
                     <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color="rgba(255,255,255,0.4)" />
                   </Pressable>
                 }
               />
-              <Field icon="lock-closed-outline" placeholder="Confirm password" value={confirmPassword} onChangeText={setConfirmPassword} secure />
+              <Field icon="lock-closed-outline" placeholder="Confirm password" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showPassword} />
 
               {/* Terms */}
               <Pressable style={styles.termsRow} onPress={() => setAgreed(v => !v)}>

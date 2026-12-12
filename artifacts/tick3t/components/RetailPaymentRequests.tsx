@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React,{useState} from 'react';
 import {View,Text,Pressable,Alert} from 'react-native';
 import {useQuery} from '@tanstack/react-query';
@@ -5,7 +6,7 @@ import {customFetch} from '@workspace/api-client-react';
 import {useAuth} from '@/context/AuthContext';
 import {useTheme} from '@/context/ThemeContext';
 type Request={id:string;amountMinor:number;currency:string;expiresAt:string;branch:{name:string;merchant:{displayName:string}}};
-const base='https://api.tick3t.club/gifts/retail';
+const base=TICK3T_API_URL + '/gifts/retail';
 export default function RetailPaymentRequests(){
  const {user}=useAuth();
  return user&&!user.id.startsWith('user-')?<Requests key={user.id} userId={user.id}/>:null;

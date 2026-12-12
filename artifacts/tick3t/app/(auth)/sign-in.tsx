@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useAuth } from '@/context/AuthContext';
+import { requestPasswordReset, useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import Logo from '@/components/Logo';
 
@@ -20,6 +20,24 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  const handlePasswordReset = async () => {
+    const address = email.trim();
+    if (!address.includes('@')) {
+      Alert.alert('Email required', 'Enter the email address for your Tick3t account.');
+      return;
+    }
+    setResetting(true);
+    try {
+      await requestPasswordReset(address);
+      Alert.alert('Check your inbox', 'If a Tick3t account uses this email, you will receive a reset link.');
+    } catch (error) {
+      Alert.alert('Could not request a reset link', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleSignIn = async () => {
     if (!email.trim() || !password.trim()) {
@@ -91,8 +109,8 @@ export default function SignInScreen() {
               </View>
 
               {/* Forgot password */}
-              <Pressable style={styles.forgotRow}>
-                <Text style={styles.forgotText}>Forgot password?</Text>
+              <Pressable style={styles.forgotRow} disabled={loading || resetting} onPress={handlePasswordReset}>
+                <Text style={styles.forgotText}>{resetting ? 'Requesting reset link…' : 'Forgot password?'}</Text>
               </Pressable>
 
               {/* Sign In button */}

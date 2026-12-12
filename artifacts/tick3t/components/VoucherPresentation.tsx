@@ -1,9 +1,10 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React,{useState,useEffect} from 'react';
 import {View,Text,Pressable} from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import {customFetch} from '@workspace/api-client-react';
 import {useTheme} from '@/context/ThemeContext';
-const request=(voucherId:string)=>customFetch<{token:string}>('https://api.tick3t.club/gifts/retail-vouchers/presentation',{method:'POST',responseType:'json',body:JSON.stringify({voucherId})});
+const request=(voucherId:string)=>customFetch<{token:string}>(TICK3T_API_URL + '/gifts/retail-vouchers/presentation',{method:'POST',responseType:'json',body:JSON.stringify({voucherId})});
 export default function VoucherPresentation({voucherId}:{voucherId:string}){
  const {colors:C}=useTheme();
  const [token,setToken]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');

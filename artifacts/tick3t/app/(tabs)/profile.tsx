@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React, { useState, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { customFetch } from '@workspace/api-client-react';
@@ -98,7 +99,7 @@ export default function ProfileScreen() {
   const { user: authUser, signOut, isAuthenticated } = useAuth();
   const { events, tickets, updateUser, user, marketplace, listedTicketIds, followedOrganizers, toggleFollowOrganizer, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
   const router = useRouter();
-  const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>('https://api.tick3t.club/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
+  const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>(TICK3T_API_URL + '/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
 
   // Profile edit
   const [editing, setEditing] = useState(false);

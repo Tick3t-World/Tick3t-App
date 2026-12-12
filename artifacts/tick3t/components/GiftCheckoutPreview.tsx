@@ -1,10 +1,11 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import React,{useState} from 'react';
 import {View,Text,TextInput,Pressable} from 'react-native';
 import {useQuery} from '@tanstack/react-query';
 import {customFetch} from '@workspace/api-client-react';
 import {useAuth} from '@/context/AuthContext';
 import {useTheme} from '@/context/ThemeContext';
-const api=<T,>(path:string,body?:object)=>customFetch<T>('https://api.tick3t.club/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
+const api=<T,>(path:string,body?:object)=>customFetch<T>(TICK3T_API_URL + '/gifts'+path,{responseType:'json',method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});
 export default function GiftCheckoutPreview({eventId,ticketTierId,quantity}:{eventId:string;ticketTierId:string;quantity:number}){
  const {user}=useAuth();const {colors:C}=useTheme();
  const enabled=!!user&&!user.id.startsWith('user-');

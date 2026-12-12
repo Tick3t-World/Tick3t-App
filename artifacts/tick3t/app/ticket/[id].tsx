@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { authenticatedGet } from '@/context/AuthContext';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, Image, Alert, Share, Platform,
 } from 'react-native';
@@ -6,7 +7,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
-import * as Clipboard from 'expo-clipboard';
 import { Colors } from '@/constants/colors';
 import { useApp } from '@/context/AppContext';
 import { formatPurchaseDate } from '@/utils/format';
@@ -17,6 +17,21 @@ export default function TicketDetailScreen() {
   const router = useRouter();
   const { getTicketById } = useApp();
   const ticket = getTicketById(id ?? '');
+
+  const [credential, setCredential] = useState<{id:string; payload:string} | null>(null);
+  const [qrError, setQrError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setCredential(null);
+    setQrError('');
+    if (ticket?.id && ticket.status === 'upcoming') {
+      authenticatedGet<{payload:string}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
+        .then(result => { if (active && result.payload) setCredential({id:ticket.id,payload:result.payload}); })
+        .catch(() => { if (active) setQrError('Unable to retrieve admission code. Check your connection and retry.'); });
+    }
+    return () => { active = false; };
+  }, [ticket?.id, ticket?.status, attempt]);
 
   if (!ticket) {
     return (
@@ -35,26 +50,10 @@ export default function TicketDetailScreen() {
   const cancelled = ticket.status === 'cancelled';
   const statusColor = cancelled ? '#EF4444' : upcoming ? C.primary : '#64748B';
 
-  const qrData = JSON.stringify({
-    keyCode: ticket.keyCode,
-    event: ticket.eventTitle,
-    tier: ticket.tierName,
-    holder: ticket.holderName,
-    qty: ticket.quantity,
-    isNFT: ticket.isNFT,
-  });
-
-  const handleCopyCode = async () => {
-    try {
-      await Clipboard.setStringAsync(ticket.keyCode);
-      Alert.alert('Copied!', `Key code ${ticket.keyCode} copied to clipboard.`);
-    } catch {
-      Alert.alert('Key Code', ticket.keyCode, [{ text: 'OK' }]);
-    }
-  };
+  const qrData = credential?.id === ticket.id && upcoming ? credential.payload : null;
 
   const handleShare = async () => {
-    const text = `🎟 ${ticket.eventTitle}\n${ticket.tierName} × ${ticket.quantity}\n📍 ${ticket.eventLocation}\n\nKey: ${ticket.keyCode}\n\nPowered by Tick3t — Own Your Access`;
+    const text = `🎟 ${ticket.eventTitle}\n${ticket.tierName} × ${ticket.quantity}\n📍 ${ticket.eventLocation}\n\nPowered by Tick3t — Own Your Access`;
     if (Platform.OS === 'web') {
       try { await (navigator as any).share?.({ text }); } catch {
         try { await (navigator as any).clipboard?.writeText(text); Alert.alert('Copied!', 'Ticket info copied to clipboard.'); }
@@ -128,20 +127,16 @@ export default function TicketDetailScreen() {
           {/* QR section */}
           <View style={styles.qrSection}>
             <Text style={[styles.presentLabel, { color: C.textMuted }]}>PRESENT AT ENTRY</Text>
-            <View style={[styles.qrWrapper, { backgroundColor: '#fff', borderColor: C.border }]}>
-              <QRCode
-                value={qrData}
-                size={200}
-                color="#050C18"
-                backgroundColor="#fff"
-              />
-            </View>
-            {/* Tap to copy key code */}
-            <Pressable onPress={handleCopyCode} style={styles.keyCodeRow}>
-              <Text style={[styles.keyCode, { color: C.textMuted }]}>{ticket.keyCode}</Text>
-              <Ionicons name="copy-outline" size={14} color={C.textMuted} style={{ marginLeft: 6 }} />
-            </Pressable>
-            <Text style={[styles.tapHint, { color: C.textMuted }]}>Tap to copy key code</Text>
+            {qrData ? (
+              <View style={[styles.qrWrapper, { backgroundColor: '#fff', borderColor: C.border }]}>
+                <QRCode value={qrData} size={200} color="#050C18" backgroundColor="#fff" />
+              </View>
+            ) : (
+              <View>
+                <Text style={{color:C.textSecondary}}>{upcoming ? qrError || 'Loading secure admission code…' : 'Admission code unavailable for this ticket.'}</Text>
+                {upcoming && !!qrError && <Pressable onPress={() => setAttempt(n => n+1)}><Text style={{color:C.primary, padding:12}}>Retry</Text></Pressable>}
+              </View>
+            )}
           </View>
 
           {/* Perforation */}
@@ -228,9 +223,9 @@ export default function TicketDetailScreen() {
 
         {/* Payment info */}
         <View style={[styles.payCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[styles.payTitle, { color: C.textMuted }]}>🔒 Payment secured via Paynow</Text>
+          <Text style={[styles.payTitle, { color: C.textMuted }]}>Ticket payment information</Text>
           <Text style={[styles.payDesc, { color: C.textMuted }]}>
-            Your transaction is encrypted and verified. Receipt sent to {ticket.holderName}.
+            Payment details are managed by Tick3t.
           </Text>
         </View>
 
