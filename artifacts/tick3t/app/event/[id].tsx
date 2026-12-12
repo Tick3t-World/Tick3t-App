@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, Image, ScrollView, StyleSheet, Pressable, Alert, Animated,
 } from 'react-native';
@@ -8,6 +8,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
 import { useApp, MOCK_ORGANIZERS } from '@/context/AppContext';
+import type { Event } from '@/types';
 import { getAvailabilityPercent } from '@/utils/format';
 import GiftCheckoutPreview from '@/components/GiftCheckoutPreview';
 
@@ -21,7 +22,23 @@ export default function EventDetailScreen() {
     toggleWaitlist, toggleWatchlist, joinPool, joinedWaitlist, watchlist, joinedPools,
     getWaitlistCount, getPoolData,
   } = useApp();
-  const event = getEventById(id ?? '');
+  const [detail, setDetail] = useState<Event | null>(null);
+  const [detailError, setDetailError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setDetail(null); setDetailError(false); setSelectedTier(0);
+    if (!id) return;
+    fetch('https://api.tick3t.club/events/'+encodeURIComponent(id), {signal:controller.signal})
+      .then(async response => {
+        if (!response.ok) throw new Error('Event unavailable');
+        const row = await response.json();
+        const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
+        if (!controller.signal.aborted) setDetail({...row, category:categories[row.category] ?? 'All', location:row.location ?? '', fullAddress:row.fullAddress ?? '', image:row.image ?? '', organizer:row.organizer ?? '', description:row.description ?? '', tags:row.tags ?? [], amenities:row.amenities ?? [], tiers:(row.tiers ?? []).map((t:Event['tiers'][number])=>({...t,price:Number(t.price)}))});
+      }).catch(() => { if (!controller.signal.aborted) setDetailError(true); });
+    return () => controller.abort();
+  }, [id,retry]);
+  const event = detail?.id === id ? detail : null;
 
   const [selectedTier, setSelectedTier] = useState(0);
   const [quantity, setQuantity] = useState(1);
@@ -43,14 +60,15 @@ export default function EventDetailScreen() {
           <Text style={{ color: C.text, fontSize: 28 }}>←</Text>
         </Pressable>
         <View style={styles.notFound}>
-          <Text style={[styles.notFoundText, { color: C.text }]}>Event not found</Text>
+          <Text style={[styles.notFoundText, { color: C.text }]}>{detailError ? 'Unable to load event' : 'Loading event…'}</Text>
+          {detailError && <Pressable onPress={() => setRetry(n=>n+1)}><Text style={{color:C.primary,padding:12}}>Retry</Text></Pressable>}
         </View>
       </SafeAreaView>
     );
   }
 
   const soldOut = event.available === 0;
-  const tier = event.tiers[selectedTier];
+  const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[]};
   const total = tier.price * quantity;
   const availPct = getAvailabilityPercent(event.available, event.total);
   const almostGone = !soldOut && availPct >= 70;
@@ -103,7 +121,7 @@ export default function EventDetailScreen() {
     }
     Alert.alert(
       'Confirm Purchase',
-      `${quantity}× ${tier.name}\n${event.title}\n\nTotal: $${total}\n\nSecure payment via Paynow · NFT ticket on TON blockchain`,
+      `${quantity}× ${tier.name}\n${event.title}\n\nTotal: $${total}\n\nPayment availability is subject to Tick3t checkout configuration`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -113,6 +131,8 @@ export default function EventDetailScreen() {
             try {
               const ticket = await purchaseTicket(event, tier.id, quantity);
               router.replace(`/ticket/${ticket.id}`);
+            } catch (error) {
+              Alert.alert('Purchase unavailable', error instanceof Error ? error.message : 'Please try again');
             } finally {
               setBuying(false);
             }
