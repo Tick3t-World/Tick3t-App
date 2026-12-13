@@ -18,7 +18,7 @@ export default function TicketDetailScreen() {
   const { getTicketById } = useApp();
   const ticket = getTicketById(id ?? '');
 
-  const [credential, setCredential] = useState<{id:string; payload:string; appleWalletAvailable?:boolean} | null>(null);
+  const [credential, setCredential] = useState<{id:string; payload:string; appleWalletAvailable?:boolean; googleWalletAvailable?:boolean} | null>(null);
   const [qrError, setQrError] = useState('');
   const [walletBusy, setWalletBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -27,7 +27,7 @@ export default function TicketDetailScreen() {
     setCredential(null);
     setQrError('');
     if (ticket?.id && ticket.status === 'upcoming') {
-      authenticatedGet<{payload:string; appleWalletAvailable?:boolean}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
+      authenticatedGet<{payload:string; appleWalletAvailable?:boolean; googleWalletAvailable?:boolean}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
         .then(result => { if (active && result.payload) setCredential({id:ticket.id,...result}); })
         .catch(() => { if (active) setQrError('Unable to retrieve admission code. Check your connection and retry.'); });
     }
@@ -53,14 +53,17 @@ export default function TicketDetailScreen() {
 
   const qrData = credential?.id === ticket.id && upcoming ? credential.payload : null;
 
-  async function addToAppleWallet() {
+  async function addToWallet() {
     if (!ticket || walletBusy || credential?.id !== ticket.id) return;
     setWalletBusy(true);
     try {
-      const pass = await authenticatedRequest<{ url: string }>('/tickets/' + encodeURIComponent(ticket.id) + '/wallet/apple', {});
-      await Linking.openURL(pass.url);
+      const pass = await authenticatedRequest<{ url: string }>('/tickets/' + encodeURIComponent(ticket.id) + '/wallet/' + (Platform.OS === 'ios' ? 'apple' : 'google'), {});
+      if (Platform.OS === 'android' && !pass.url.startsWith('https://pay.google.com/gp/v/save/')) {
+        throw new Error('Invalid Google Wallet link.');
+      }
+      await Linking.openURL(pass.url).catch(() => { throw new Error('Please try opening Wallet again.'); });
     } catch (error) {
-      Alert.alert('Could not open Apple Wallet pass', error instanceof Error ? error.message : 'Please try again.');
+      Alert.alert('Could not open wallet pass', error instanceof Error ? error.message : 'Please try again.');
     } finally {
       setWalletBusy(false);
     }
@@ -136,10 +139,11 @@ export default function TicketDetailScreen() {
                 {upcoming && !!qrError && <Pressable onPress={() => setAttempt(n => n+1)}><Text style={{color:C.primary, padding:12}}>Retry</Text></Pressable>}
               </View>
             )}
-            {Platform.OS === 'ios' && qrData && credential?.appleWalletAvailable &&
+            {qrData && ((Platform.OS === 'ios' && credential?.appleWalletAvailable) ||
+              (Platform.OS === 'android' && credential?.googleWalletAvailable)) &&
               <Pressable accessibilityRole="button" accessibilityState={{ disabled: walletBusy }}
-                disabled={walletBusy} onPress={() => void addToAppleWallet()}>
-                <Text style={{ color: C.primary, fontWeight: '700', padding: 12 }}>Add to Apple Wallet</Text>
+                disabled={walletBusy} onPress={() => void addToWallet()}>
+                <Text style={{ color: C.primary, fontWeight: '700', padding: 12 }}>{Platform.OS === 'ios' ? 'Add to Apple Wallet' : 'Add to Google Wallet'}</Text>
               </Pressable>}
           </View>
 
