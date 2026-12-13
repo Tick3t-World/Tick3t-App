@@ -92,6 +92,10 @@ interface AppContextValue {
   setPendingDismissedIds: (ids: Set<string>) => void;
   resaleBalance: number;
   vaultBalanceHydrated: boolean;
+  balanceFailed: boolean;
+  refreshBalance: () => void;
+  earned: number | undefined;
+  pending: number | undefined;
   withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<void>;
 }
 
@@ -160,8 +164,13 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   // IDs optimistically hidden during the undo window in NotificationCenter
   const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
-  const [resaleBalance, setResaleBalance] = useState(0);
-  const [vaultBalanceHydrated, setVaultBalanceHydrated] = useState(false);
+  type Balance = { available: number; earned: number; pending?: number; currency: string };
+  const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance }>();
+  const balance = balanceResult?.revision === balanceRevision ? balanceResult.data : undefined;
+  const balanceFailed = balanceResult?.revision === balanceRevision && !balance;
+  const vaultBalanceHydrated = Boolean(balance);
+  const resaleBalance = balance?.available ?? 0;
+  const refreshBalance = useCallback(() => setBalanceRevision(current => current + 1), []);
   const [user, setUser] = useState<User>({
     id: identity?.id ?? 'guest',
     name: identity?.name ?? 'Guest User',
@@ -239,11 +248,15 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, [identity?.id, loadVault]);
 
   useEffect(() => {
-    if (!identity) { setVaultBalanceHydrated(true); return; }
+    if (!identity) return;
     let active = true;
-    authenticatedGet<{ available: number }>('/account/balance')
-      .then(balance => { if (active) { setResaleBalance(balance.available); setVaultBalanceHydrated(true); } })
-      .catch(() => {});
+    authenticatedGet<Balance>('/account/balance')
+      .then(data => {
+        if (data.currency !== 'USD' || !Number.isFinite(data.available) || !Number.isFinite(data.earned) ||
+            (data.pending !== undefined && !Number.isFinite(data.pending))) throw new Error('Invalid account balance');
+        if (active) setBalanceResult({ revision: balanceRevision, data });
+      })
+      .catch(() => { if (active) setBalanceResult({ revision: balanceRevision }); });
     return () => { active = false; };
   }, [identity?.id, balanceRevision]);
 
@@ -474,7 +487,8 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       refreshVault, purchaseTicket, refreshMarketplace, getTicketById, getEventById, getOrganizerEvents,
       updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
-      resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
+      resaleBalance, vaultBalanceHydrated, withdrawResaleFunds, balanceFailed, refreshBalance,
+      earned: balance?.earned, pending: balance?.pending,
     }}>
       {children}
     </AppContext.Provider>

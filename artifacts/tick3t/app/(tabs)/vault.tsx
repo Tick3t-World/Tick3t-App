@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '@/context/ThemeContext';
@@ -672,7 +672,7 @@ function WithdrawalModal({
             </View>
           ) : (
             <>
-              <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Resale Funds</Text>
+              <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Earnings</Text>
               <Text style={[styles.modalSub, { color: C.textMuted }]}>
                 Transfer proceeds from sold tickets to PayNow or a TON wallet.
               </Text>
@@ -800,8 +800,11 @@ export default function VaultScreen() {
   const {
     tickets, listedTicketIds, marketplace, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
     transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
+    balanceFailed, refreshBalance, earned, pending,
   } = useApp();
   const router = useRouter();
+
+  useFocusEffect(refreshBalance);
 
   // All hooks before any early return
   const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
@@ -1010,8 +1013,8 @@ export default function VaultScreen() {
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
           {[
             { icon: 'archive-outline' as const, label: 'Items', value: String(tickets.length), color: '#818CF8' },
-            { icon: 'cash-outline' as const, label: 'Earned', value: `$${resaleBalance.toFixed(2)}`, color: '#22C55E' },
-            { icon: 'time-outline' as const, label: 'Pending', value: '$0', color: '#F59E0B' },
+            { icon: 'cash-outline' as const, label: 'Earned', value: earned === undefined ? '—' : `$${earned.toFixed(2)}`, color: '#22C55E' },
+            { icon: 'time-outline' as const, label: 'Pending', value: pending === undefined ? '—' : `$${pending.toFixed(2)}`, color: '#F59E0B' },
             { icon: 'pricetag-outline' as const, label: 'Listed', value: marketplaceStatus === 'ready' ? String(activeListings) : '—', color: '#38BDF8' },
           ].map((s, i) => (
             <View
@@ -1236,7 +1239,7 @@ export default function VaultScreen() {
         <ScrollView style={styles.resaleView} contentContainerStyle={styles.resaleViewContent} showsVerticalScrollIndicator={false}>
           <Pressable
             style={[styles.proceedsCard, { backgroundColor: '#22C55E12', borderColor: '#22C55E42' }]}
-            onPress={() => vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
+            onPress={() => balanceFailed ? refreshBalance() : vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
             testID="resale-proceeds-card"
           >
             <View style={[styles.proceedsIcon, { backgroundColor: '#22C55E20' }]}>
@@ -1245,15 +1248,15 @@ export default function VaultScreen() {
             <View style={{ flex: 1 }}>
               <Text style={[styles.proceedsLabel, { color: C.textMuted }]}>AVAILABLE EARNINGS</Text>
               <Text style={[styles.proceedsValue, { color: C.text }]}>
-                {vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)}` : 'Loading balance…'}
+                {balanceFailed ? 'Balance unavailable' : vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)}` : 'Loading balance…'}
               </Text>
               <Text style={[styles.proceedsHint, { color: C.textMuted }]}>
-                {!vaultBalanceHydrated ? 'Checking completed resale payouts' : 'Net proceeds from completed sales'}
+                {balanceFailed ? 'Tap to retry' : !vaultBalanceHydrated ? 'Checking account balance' : 'Net earnings after payout reservations'}
               </Text>
             </View>
             <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
               <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
-                {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'No balance'}
+                {balanceFailed ? 'Retry' : !vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'No balance'}
               </Text>
               {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
             </View>
