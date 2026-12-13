@@ -198,6 +198,7 @@ function VaultTicketCard({
 }) {
   const { colors: C } = useTheme();
   const router = useRouter();
+  const { marketplaceStatus, refreshMarketplace } = useApp();
   const upcoming = ticket.status === 'upcoming';
   const cancelled = ticket.status === 'cancelled';
   const statusColor = getItemStatusColor(ticket);
@@ -314,7 +315,11 @@ function VaultTicketCard({
 
         {upcoming && getVaultCategory(ticket) === 'concert' && (
           <View style={styles.resaleRow}>
-            {isListed ? (
+            {marketplaceStatus !== 'ready' ? (
+              <Pressable onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+                <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Checking listing…' : 'Listing unavailable · Retry'}</Text>
+              </Pressable>
+            ) : isListed ? (
               <Pressable
                 style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
                 onPress={handleCancelListing}
@@ -780,7 +785,7 @@ export default function VaultScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
   const {
-    tickets, listedTicketIds, marketplace, addMarketplaceListing, cancelListing,
+    tickets, listedTicketIds, marketplace, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
     transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
   } = useApp();
   const router = useRouter();
@@ -872,7 +877,7 @@ export default function VaultScreen() {
       <SafeAreaView style={[{ flex: 1 }, { backgroundColor: C.background }]} edges={['top']}>
         <AuthPrompt
           screen="Your Vault"
-          description="Sign in to access your tickets. Every ticket you purchase is stored here as a blockchain-verified NFT."
+          description="Sign in to access your tickets and admission codes."
           icon="wallet-outline"
           perks={[
             'View all your upcoming & past tickets',
@@ -967,7 +972,7 @@ export default function VaultScreen() {
       <View style={[styles.primaryTabs, { backgroundColor: C.card, borderColor: C.border }]}>
         {([
           { value: 'vault' as const, label: 'Vault', icon: 'wallet-outline' as const, caption: `${tickets.length} owned` },
-          { value: 'resale' as const, label: 'Resale', icon: 'storefront-outline' as const, caption: `${activeListings} active` },
+          { value: 'resale' as const, label: 'Resale', icon: 'storefront-outline' as const, caption: marketplaceStatus === 'ready' ? `${activeListings} active` : '—' },
         ]).map(tab => {
           const active = viewMode === tab.value;
           return (
@@ -994,7 +999,7 @@ export default function VaultScreen() {
             { icon: 'archive-outline' as const, label: 'Items', value: String(tickets.length), color: '#818CF8' },
             { icon: 'cash-outline' as const, label: 'Earned', value: `$${resaleBalance.toFixed(2)}`, color: '#22C55E' },
             { icon: 'time-outline' as const, label: 'Pending', value: '$0', color: '#F59E0B' },
-            { icon: 'pricetag-outline' as const, label: 'Listed', value: String(activeListings), color: '#38BDF8' },
+            { icon: 'pricetag-outline' as const, label: 'Listed', value: marketplaceStatus === 'ready' ? String(activeListings) : '—', color: '#38BDF8' },
           ].map((s, i) => (
             <View
               key={i}
@@ -1167,7 +1172,7 @@ export default function VaultScreen() {
               : categoryFilter === 'all'
                 ? 'Your tickets, passes, credentials, and digital assets will appear here.'
                 : categoryFilter === 'concert'
-                ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
+                ? 'Tickets you buy from Discover appear here.'
                 : `Your ${currentCategory.label.toLowerCase()} will appear here when they are issued.`}
           </Text>
           {search ? (
@@ -1255,7 +1260,11 @@ export default function VaultScreen() {
             </Pressable>
           </View>
 
-          {resaleListings.length === 0 ? (
+          {marketplaceStatus !== 'ready' ? (
+            <Pressable style={styles.resaleEmpty} onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+              <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Loading listings…' : 'Could not load listings. Retry'}</Text>
+            </Pressable>
+          ) : resaleListings.length === 0 ? (
             <View style={styles.resaleEmpty}>
               <View style={[styles.resaleEmptyIcon, { backgroundColor: C.surface }]}>
                 <Ionicons name="storefront-outline" size={30} color={C.textMuted} />

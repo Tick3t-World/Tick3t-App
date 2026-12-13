@@ -1,3 +1,4 @@
+import { collectListings, type ListingPage } from './marketplaceData';
 import { categoryLabel } from '@/context/eventCategories';
 import { TICK3T_API_URL } from '@/constants/api';
 import { Alert, Platform } from "react-native";
@@ -29,7 +30,7 @@ export type MarketplaceListing = {
   sandboxResaleEligible?: boolean;
   seller: string;
   sellerVerified: boolean;
-  sellerRating?: number;
+  sellerId?: string;
   quantity: number;
   listed: string;
   timeLeft?: string;
@@ -53,6 +54,7 @@ interface AppContextValue {
   tickets: PurchasedTicket[];
   user: User | null;
   marketplace: MarketplaceListing[];
+  marketplaceStatus: 'loading' | 'ready' | 'error';
   listedTicketIds: Set<string>;
   followedOrganizers: Set<string>;
   organizers: Organizer[];
@@ -137,9 +139,15 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, [discoveryRevision]);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
   const [balanceRevision, setBalanceRevision] = useState(0);
-  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
+  const [marketSnapshot, setMarketSnapshot] = useState<{
+    owner?: string; revision: number; status: 'ready' | 'error'; rows: MarketplaceListing[]; ids: Set<string>;
+  }>();
   const [marketplaceRevision, setMarketplaceRevision] = useState(0);
-  const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
+  const snapshot = marketSnapshot?.owner === identity?.id && marketSnapshot?.revision === marketplaceRevision
+    ? marketSnapshot : undefined;
+  const marketplaceStatus = snapshot?.status ?? 'loading';
+  const marketplace = snapshot?.rows ?? [];
+  const listedTicketIds = snapshot?.ids ?? new Set<string>();
   const [organizers, setOrganizers] = useState<Organizer[]>([]);
   const followedOrganizers = new Set(organizers.map(organizer => organizer.id));
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
@@ -242,21 +250,29 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   useEffect(() => {
     const marketController = new AbortController();
     (async () => {
-      const listings: MarketplaceListing[] = [];
-      const ownIds = new Set<string>();
-      for (let page=1; ;page++) {
-        const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page='+page,{signal:marketController.signal});
+      type Row = Omit<Partial<MarketplaceListing>, 'eventCategory'> & { id: string; eventCategory?: string; eventCity?: string };
+      const rows = await collectListings<Row>(async page => {
+        const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page=' + page, { signal: marketController.signal });
         if (!response.ok) throw new Error('Marketplace unavailable');
-        const result = await response.json() as {listings: Array<Partial<MarketplaceListing> & {id:string; sellerId?:string; ticketId?:string}>; pagination:{totalPages:number}};
-        for (const row of result.listings) {
-          const own = !!identity && row.sellerId === identity.id;
-          if (own && row.ticketId) ownIds.add(row.ticketId);
-          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categoryLabel(row.eventCategory),tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
-        }
-        if (page >= result.pagination.totalPages) break;
-      }
-      if (!marketController.signal.aborted) {setMarketplace(listings);setListedTicketIds(ownIds);}
-    })().catch(() => {});
+        return response.json() as Promise<ListingPage<Row>>;
+      }, marketController.signal);
+      const ids = new Set<string>();
+      const listings = rows.map((row): MarketplaceListing => {
+        const own = !!identity && row.sellerId === identity.id;
+        if (own && row.ticketId) ids.add(row.ticketId);
+        if (!row.eventId || !row.eventTitle || !row.sellerId || row.resalePrice == null || row.originalPrice == null ||
+            !Number.isFinite(Number(row.resalePrice)) || !Number.isFinite(Number(row.originalPrice))) throw new Error('Incomplete listing');
+        return { ...row, eventId: row.eventId, eventTitle: row.eventTitle, eventDate: row.eventDate ?? '',
+          eventLocation: row.eventLocation ?? '', city: row.eventCity ?? undefined, eventImage: row.eventImage ?? '',
+          eventCategory: categoryLabel(row.eventCategory), tierName: row.tierName ?? '', originalPrice: Number(row.originalPrice),
+          resalePrice: Number(row.resalePrice), seller: row.seller || 'Seller', sellerVerified: row.sellerVerified === true,
+          quantity: row.quantity ?? 1, listed: row.listed ? new Date(row.listed).toLocaleDateString() : '',
+          ticketId: own ? row.ticketId : undefined };
+      });
+      if (!marketController.signal.aborted) setMarketSnapshot({ owner: identity?.id, revision: marketplaceRevision, status: 'ready', rows: listings, ids });
+    })().catch(() => {
+      if (!marketController.signal.aborted) setMarketSnapshot({ owner: identity?.id, revision: marketplaceRevision, status: 'error', rows: [], ids: new Set() });
+    });
     return () => marketController.abort();
   }, [identity?.id, marketplaceRevision]);
 
@@ -451,7 +467,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   return (
     <AppContext.Provider value={{
       discoveryStatus, retryDiscovery: () => setDiscoveryRevision(n => n + 1),
-      events, tickets, user, marketplace, listedTicketIds, followedOrganizers, organizers,
+      events, tickets, user, marketplace, marketplaceStatus, listedTicketIds, followedOrganizers, organizers,
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,

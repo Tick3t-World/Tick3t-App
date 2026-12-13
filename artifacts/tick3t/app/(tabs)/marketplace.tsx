@@ -1,3 +1,4 @@
+import { verifiedSellerCount } from '@/context/marketplaceData';
 import { categoryLabels } from '@/context/eventCategories';
 import { useQuery } from '@tanstack/react-query';
 import { openBrowserAsync } from 'expo-web-browser';
@@ -71,7 +72,7 @@ function getPriceChange(listing: MarketplaceListing) {
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated, user } = useAuth();
-  const { marketplace, refreshMarketplace, refreshVault, cancelListing } = useApp();
+  const { marketplace, marketplaceStatus, refreshMarketplace, refreshVault, cancelListing } = useApp();
   const router = useRouter();
 
   const { data: availability } = useQuery({
@@ -151,7 +152,7 @@ export default function MarketplaceScreen() {
     (active !== 'All' ? 1 : 0) +
     (sortBy !== 'newest' ? 1 : 0) +
     (priceRange !== 'all' ? 1 : 0);
-  const verifiedListingCount = marketplace.filter(listing => listing.sellerVerified).length;
+  const verifiedListingCount = verifiedSellerCount(marketplace);
   const currentSortLabel = SORT_OPTIONS.find(option => option.value === sortBy)?.label ?? 'Newest';
   const currentPriceLabel = PRICE_RANGES.find(option => option.value === priceRange)?.label ?? 'Any price';
 
@@ -277,7 +278,7 @@ export default function MarketplaceScreen() {
     if (!buyTarget) return;
     try {
       await Share.share({
-        message: `🎟️ I'm going to ${buyTarget.eventTitle}!\n📅 ${buyTarget.eventDate} · 📍 ${buyTarget.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.app`,
+        message: `🎟️ I'm going to ${buyTarget.eventTitle}!\n📅 ${buyTarget.eventDate} · 📍 ${buyTarget.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.club/event/${encodeURIComponent(buyTarget.eventId)}`,
         title: `I'm attending ${buyTarget.eventTitle}`,
       });
     } catch { /* dismissed */ }
@@ -332,20 +333,19 @@ export default function MarketplaceScreen() {
         <View style={{ flex: 1 }}>
           <View style={styles.eyebrow}>
             <Ionicons name="shield-checkmark-outline" size={12} color={C.primary} />
-            <Text style={[styles.eyebrowText, { color: C.primary }]}>VERIFIED RESALE</Text>
+            <Text style={[styles.eyebrowText, { color: C.primary }]}>TICKET RESALE</Text>
           </View>
           <Text style={[styles.title, { color: C.text }]}>Marketplace</Text>
           <Text style={[styles.subtitle, { color: C.textSecondary }]}>
-            Authentic tickets from real fans.
+            Browse tickets listed for resale.
           </Text>
         </View>
-        <View style={[styles.liveBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
-          <View style={[styles.liveDot, { backgroundColor: C.primary }]} />
-          <Text style={[styles.liveText, { color: C.primary }]}>LIVE</Text>
-        </View>
+        <Pressable accessibilityRole="button" onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+          <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Loading…' : 'Refresh'}</Text>
+        </Pressable>
       </View>
 
-      <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border }]}>
+      {marketplaceStatus === 'ready' && <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border }]}>
         <View style={styles.marketStat}>
           <Text style={[styles.marketStatValue, { color: C.text }]}>{marketplace.length}</Text>
           <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>ACTIVE LISTINGS</Text>
@@ -355,7 +355,7 @@ export default function MarketplaceScreen() {
           <Text style={[styles.marketStatValue, { color: C.text }]}>{verifiedListingCount}</Text>
           <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>VERIFIED SELLERS</Text>
         </View>
-      </View>
+      </View>}
 
       {sandbox && user && (pending.data?.checkouts.length || pending.isError) ? (
         <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border, flexDirection: 'column', gap: 8 }]}>
@@ -501,11 +501,20 @@ export default function MarketplaceScreen() {
         <View style={[styles.banner, { backgroundColor: C.primary + '15', borderColor: C.primary + '40' }]}>
           <Ionicons name="shield-checkmark-outline" size={15} color={C.primary} />
           <Text style={[styles.bannerText, { color: C.primary }]}>
-            Ownership verified before purchase. Ticket transfer is protected end-to-end.
+            Check the event date, ticket type and asking price before buying.
           </Text>
         </View>
 
-        {filtered.length === 0 ? (
+        {marketplaceStatus !== 'ready' ? (
+          <View style={styles.empty}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text }}>
+              {marketplaceStatus === 'loading' ? 'Loading listings…' : 'Could not load resale listings.'}
+            </Text>
+            {marketplaceStatus === 'error' && <Pressable onPress={refreshMarketplace}>
+              <Text style={{ color: C.primary, padding: 12 }}>Retry</Text>
+            </Pressable>}
+          </View>
+        ) : filtered.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="pricetag-outline" size={48} color={C.textMuted} />
             <Text style={[styles.emptyTitle, { color: C.text }]}>No listings found</Text>
@@ -539,7 +548,7 @@ export default function MarketplaceScreen() {
                       {listing.eventDate} · {listing.city ?? listing.eventLocation}
                     </Text>
                     <Text style={[styles.compactMeta, { color: C.textSecondary }]} numberOfLines={1}>
-                      {listing.tierName} · @{listing.seller}
+                      {listing.tierName} · {listing.seller}
                     </Text>
                     <View style={styles.compactBottom}>
                       <View style={styles.compactPriceRow}>
@@ -591,8 +600,7 @@ export default function MarketplaceScreen() {
                       <View style={[styles.sellerTrust, { backgroundColor: C.primary + '15' }]}>
                         <Ionicons name="shield-checkmark" size={13} color={C.primary} />
                         <View>
-                          <Text style={[styles.sellerTrustLabel, { color: C.primary }]}>VERIFIED</Text>
-                          <Text style={[styles.sellerRating, { color: C.textSecondary }]}>★ {listing.sellerRating?.toFixed(1) ?? '4.8'}</Text>
+                          <Text style={[styles.sellerTrustLabel, { color: C.primary }]}>VERIFIED ORGANISER</Text>
                         </View>
                       </View>
                     )}
@@ -621,25 +629,10 @@ export default function MarketplaceScreen() {
                       </View>
                     </View>
                     <View style={styles.sellerSummary}>
-                      <Text style={[styles.sellerName, { color: C.text }]}>@{listing.seller}</Text>
+                      <Text style={[styles.sellerName, { color: C.text }]}>{listing.seller}</Text>
                       <Text style={[styles.ticketTier, { color: C.textMuted }]}>{listing.tierName} · Qty {listing.quantity}</Text>
                     </View>
                   </View>
-
-                  {(listing.views !== undefined || listing.ticketsSold !== undefined) && (
-                    <View style={[styles.demandRow, { borderTopColor: C.border }]}>
-                      <View style={styles.demandItem}>
-                        <Ionicons name="eye-outline" size={13} color={C.textMuted} />
-                        <Text style={[styles.demandText, { color: C.textMuted }]}>{listing.views ?? 0} views</Text>
-                      </View>
-                      <View style={styles.demandItem}>
-                        <Ionicons name="people-outline" size={13} color={C.textMuted} />
-                        <Text style={[styles.demandText, { color: C.textMuted }]}>
-                          {listing.ticketsSold ?? 0}/{listing.totalTickets ?? 0} sold
-                        </Text>
-                      </View>
-                    </View>
-                  )}
 
                   {listing.ticketId ? (
                     <Pressable
@@ -867,7 +860,7 @@ export default function MarketplaceScreen() {
                       <View style={[styles.buyPriceDivider, { backgroundColor: C.border }]} />
                       <View style={styles.buyPriceItem}>
                         <Text style={[styles.buyPriceLabel, { color: C.textMuted }]}>Seller</Text>
-                        <Text style={[styles.buyPriceValue, { color: C.text }]}>@{buyTarget.seller}</Text>
+                        <Text style={[styles.buyPriceValue, { color: C.text }]}>{buyTarget.seller}</Text>
                       </View>
                     </View>
 
@@ -932,7 +925,7 @@ export default function MarketplaceScreen() {
                 <Text style={[styles.successDesc, { color: C.textMuted }]}>
                   Your offer of{' '}
                   <Text style={{ color: C.primary, fontWeight: '700' }}>${offerAmount}</Text>
-                  {' '}has been sent to @{offerItem?.seller}. Check My offers for updates.
+                  {' '}has been sent to {offerItem?.seller}. Check My offers for updates.
                 </Text>
                 <Pressable style={[styles.doneBtn, { backgroundColor: C.primary }]} onPress={closeOfferModal}>
                   <Text style={styles.doneBtnText}>Done</Text>
@@ -1078,7 +1071,6 @@ const styles = StyleSheet.create({
   listedAge: { fontSize: 9, fontWeight: '600', marginTop: 3 },
   sellerTrust: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 6 },
   sellerTrustLabel: { fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
-  sellerRating: { fontSize: 9, fontWeight: '800', marginTop: 1 },
   eventFacts: { gap: 5, marginTop: 12 },
   factRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 },
