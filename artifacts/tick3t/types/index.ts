@@ -47,6 +47,7 @@ export interface PurchasedTicket {
   transferUnlockAt?: string | null;
   tonNftAddress?: string | null;
   admissionStatus?: string;
+  ticketArtworkPath?: string | null;
   id: string;
   eventId: string;
   eventTitle: string;

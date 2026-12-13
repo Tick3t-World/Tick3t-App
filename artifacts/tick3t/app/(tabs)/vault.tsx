@@ -1,3 +1,4 @@
+import { TicketArtwork } from '@/components/TicketArtwork';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   View, Text, StyleSheet, Pressable, Image, FlatList, Alert,
@@ -45,7 +46,7 @@ const getVaultCategory = (item: PurchasedTicket): VaultCategoryFilter => item.ca
 
 const getItemStatusLabel = (item: PurchasedTicket) => {
   if (item.status === 'cancelled') return 'Cancelled';
-  if (item.status === 'past') return 'Attended';
+  if (item.status === 'past') return item.admissionStatus === 'used' ? 'Attended' : 'Past';
   return 'Upcoming';
 };
 
@@ -229,7 +230,7 @@ function VaultTicketCard({
   const handleShare = async () => {
     try {
       await Share.share({
-        message: `🎟️ I'm going to ${ticket.eventTitle}!\n📅 ${ticket.eventDate}${ticket.eventTime ? ` · ${ticket.eventTime}` : ''} · 📍 ${ticket.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.app`,
+        message: `🎟️ I'm going to ${ticket.eventTitle}!\n📅 ${ticket.eventDate}${ticket.eventTime ? ` · ${ticket.eventTime}` : ''} · 📍 ${ticket.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.club`,
         title: `I'm attending ${ticket.eventTitle}`,
       });
     } catch { /* dismissed */ }
@@ -239,12 +240,13 @@ function VaultTicketCard({
     <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
       {/* Top: event image */}
       <Pressable onPress={() => router.push(`/ticket/${ticket.id}`)}>
+        <TicketArtwork path={ticket.ticketArtworkPath} />
         <View style={styles.imageWrap}>
           <Image source={{ uri: ticket.eventImage }} style={styles.image} />
           <View style={styles.imageOverlay} />
           <View style={styles.imageBadges}>
             <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
-              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
+              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : ticket.admissionStatus === 'used' ? '✓ Attended' : 'Past'}</Text>
             </View>
             {ticket.isNFT && (
               <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
@@ -1107,7 +1109,7 @@ export default function VaultScreen() {
                 {([
                   { value: 'all' as const, label: 'All' },
                   { value: 'upcoming' as const, label: 'Upcoming' },
-                  { value: 'past' as const, label: 'Attended' },
+                  { value: 'past' as const, label: 'Past' },
                   { value: 'cancelled' as const, label: 'Cancelled' },
                 ]).map(option => {
                   const active = statusFilter === option.value;

@@ -1,3 +1,4 @@
+import { TicketArtwork } from '@/components/TicketArtwork';
 import React, { useEffect, useState } from 'react';
 import { authenticatedGet, authenticatedRequest } from '@/context/AuthContext';
 import {
@@ -105,7 +106,7 @@ export default function TicketDetailScreen() {
             <View style={styles.imageContent}>
               <View style={styles.imageBadges}>
                 <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
-                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
+                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : ticket.admissionStatus === 'used' ? '✓ Attended' : 'Past'}</Text>
                 </View>
                 {ticket.isNFT && ticket.tonNftAddress && (
                   <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
@@ -126,6 +127,7 @@ export default function TicketDetailScreen() {
             <View style={[styles.circle, styles.circleRight, { backgroundColor: C.background }]} />
           </View>
 
+          <TicketArtwork path={ticket.ticketArtworkPath} />
           {/* QR section */}
           <View style={styles.qrSection}>
             <Text style={[styles.presentLabel, { color: C.textMuted }]}>PRESENT AT ENTRY</Text>
