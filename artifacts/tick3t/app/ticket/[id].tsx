@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { authenticatedGet } from '@/context/AuthContext';
+import { authenticatedGet, authenticatedRequest } from '@/context/AuthContext';
 import {
-  View, Text, ScrollView, StyleSheet, Pressable, Image, Alert, Share, Platform,
+  View, Text, ScrollView, StyleSheet, Pressable, Image, Alert, Share, Platform, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,16 +18,17 @@ export default function TicketDetailScreen() {
   const { getTicketById } = useApp();
   const ticket = getTicketById(id ?? '');
 
-  const [credential, setCredential] = useState<{id:string; payload:string} | null>(null);
+  const [credential, setCredential] = useState<{id:string; payload:string; appleWalletAvailable?:boolean} | null>(null);
   const [qrError, setQrError] = useState('');
+  const [walletBusy, setWalletBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     setCredential(null);
     setQrError('');
     if (ticket?.id && ticket.status === 'upcoming') {
-      authenticatedGet<{payload:string}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
-        .then(result => { if (active && result.payload) setCredential({id:ticket.id,payload:result.payload}); })
+      authenticatedGet<{payload:string; appleWalletAvailable?:boolean}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
+        .then(result => { if (active && result.payload) setCredential({id:ticket.id,...result}); })
         .catch(() => { if (active) setQrError('Unable to retrieve admission code. Check your connection and retry.'); });
     }
     return () => { active = false; };
@@ -51,6 +52,19 @@ export default function TicketDetailScreen() {
   const statusColor = cancelled ? '#EF4444' : upcoming ? C.primary : '#64748B';
 
   const qrData = credential?.id === ticket.id && upcoming ? credential.payload : null;
+
+  async function addToAppleWallet() {
+    if (!ticket || walletBusy || credential?.id !== ticket.id) return;
+    setWalletBusy(true);
+    try {
+      const pass = await authenticatedRequest<{ url: string }>('/tickets/' + encodeURIComponent(ticket.id) + '/wallet/apple', {});
+      await Linking.openURL(pass.url);
+    } catch (error) {
+      Alert.alert('Could not open Apple Wallet pass', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setWalletBusy(false);
+    }
+  }
 
   const handleShare = async () => {
     const text = `🎟 ${ticket.eventTitle}\n${ticket.tierName} × ${ticket.quantity}\n📍 ${ticket.eventLocation}\n\nPowered by Tick3t — Own Your Access`;
@@ -122,6 +136,11 @@ export default function TicketDetailScreen() {
                 {upcoming && !!qrError && <Pressable onPress={() => setAttempt(n => n+1)}><Text style={{color:C.primary, padding:12}}>Retry</Text></Pressable>}
               </View>
             )}
+            {Platform.OS === 'ios' && qrData && credential?.appleWalletAvailable &&
+              <Pressable accessibilityRole="button" accessibilityState={{ disabled: walletBusy }}
+                disabled={walletBusy} onPress={() => void addToAppleWallet()}>
+                <Text style={{ color: C.primary, fontWeight: '700', padding: 12 }}>Add to Apple Wallet</Text>
+              </Pressable>}
           </View>
 
           {/* Perforation */}
