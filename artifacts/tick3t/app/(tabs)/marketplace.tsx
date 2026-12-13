@@ -1,4 +1,5 @@
-import { verifiedSellerCount } from '@/context/marketplaceData';
+import { useResaleRefresh } from '@/context/useResaleRefresh';
+import { availableListings, listingDeadline, verifiedSellerCount } from '@/context/marketplaceData';
 import { categoryLabels } from '@/context/eventCategories';
 import { useQuery } from '@tanstack/react-query';
 import { openBrowserAsync } from 'expo-web-browser';
@@ -72,7 +73,13 @@ function getPriceChange(listing: MarketplaceListing) {
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated, user } = useAuth();
-  const { marketplace, marketplaceStatus, refreshMarketplace, refreshVault, cancelListing } = useApp();
+  const { marketplace: catalog, marketplaceStatus, refreshMarketplace, syncMarketplace, refreshVault, cancelListing } = useApp();
+  const nextDeadline = catalog.reduce((next, row) => {
+    const end = listingDeadline(row);
+    return end > Date.now() ? Math.min(next, end) : next;
+  }, Infinity);
+  const now = useResaleRefresh(syncMarketplace, nextDeadline);
+  const marketplace = useMemo(() => availableListings(catalog, now), [catalog, now]);
   const router = useRouter();
 
   const { data: availability } = useQuery({
@@ -122,6 +129,14 @@ export default function MarketplaceScreen() {
   const [offerNote, setOfferNote] = useState('');
   const [offerSent, setOfferSent] = useState(false);
   const [sendingOffer, setSendingOffer] = useState(false);
+
+  React.useEffect(() => {
+    if (marketplaceStatus === 'loading') return;
+    const current = (target: MarketplaceListing) => marketplace.some(row =>
+      row.id === target.id && row.createdAt === target.createdAt && row.resalePrice === target.resalePrice);
+    if (buyTarget && !buying && !buyDone && !current(buyTarget)) setBuyTarget(null);
+    if (offerItem && !sendingOffer && !offerSent && !current(offerItem)) setOfferItem(null);
+  }, [marketplaceStatus, marketplace, buyTarget, buying, buyDone, offerItem, sendingOffer, offerSent]);
 
   const filtered = useMemo(() => {
     let list = active === 'All' ? marketplace : marketplace.filter(l => l.eventCategory === active);

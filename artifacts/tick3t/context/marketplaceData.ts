@@ -22,3 +22,14 @@ export async function collectListings<T extends { id: string }>(
 export function verifiedSellerCount(rows: { sellerId?: string; sellerVerified: boolean }[]) {
   return new Set(rows.filter(row => row.sellerVerified && row.sellerId).map(row => row.sellerId)).size;
 }
+
+type ListingWindow = { expiresAt?: string | null; eventStartsAt?: string | null };
+
+export function listingDeadline(row: ListingWindow) {
+  return Math.min(row.expiresAt ? Date.parse(row.expiresAt) : Infinity,
+    row.eventStartsAt ? Date.parse(row.eventStartsAt) : Infinity);
+}
+
+export function availableListings<T extends ListingWindow>(rows: T[], now: number) {
+  return rows.filter(row => listingDeadline(row) > now);
+}

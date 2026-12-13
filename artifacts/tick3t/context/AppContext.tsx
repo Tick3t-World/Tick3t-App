@@ -14,6 +14,9 @@ const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
 export type EventCategory = import('./eventCategories').CatalogCategory | 'Username';
 
 export type MarketplaceListing = {
+  expiresAt?: string | null;
+  eventStartsAt?: string | null;
+  createdAt?: string;
   id: string;
   eventId: string;
   eventTitle: string;
@@ -71,6 +74,8 @@ interface AppContextValue {
   refreshVault: () => Promise<void>;
   purchaseTicket: (event: Event, tierId: string, quantity: number) => Promise<PurchasedTicket>;
   refreshMarketplace: () => void;
+  syncMarketplace: () => void;
+  vaultFailed: boolean;
   getTicketById: (id: string) => PurchasedTicket | undefined;
   getEventById: (id: string) => Event | undefined;
   getOrganizerEvents: (organizerId: string) => Event[];
@@ -146,6 +151,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const [marketSnapshot, setMarketSnapshot] = useState<{
     owner?: string; revision: number; status: 'ready' | 'error'; rows: MarketplaceListing[]; ids: Set<string>;
   }>();
+  const [marketSync, setMarketSync] = useState(0);
+  const syncMarketplace = useCallback(() => setMarketSync(current => current + 1), []);
+  const [vaultFailed, setVaultFailed] = useState(false);
+  const vaultRequest = React.useRef(0);
   const [marketplaceRevision, setMarketplaceRevision] = useState(0);
   const snapshot = marketSnapshot?.owner === identity?.id && marketSnapshot?.revision === marketplaceRevision
     ? marketSnapshot : undefined;
@@ -203,13 +212,23 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
 
   const refreshVault = useCallback(async () => {
-    setTickets(await loadVault());
+    const request = ++vaultRequest.current;
+    try {
+      const rows = await loadVault();
+      if (request === vaultRequest.current) {
+        setTickets(rows);
+        setVaultFailed(false);
+      }
+    } catch (error) {
+      if (request === vaultRequest.current) setVaultFailed(true);
+      throw error;
+    }
   }, [loadVault]);
 
   useEffect(() => {
     if (!identity) return;
     let active = true;
-    loadVault().then(owned => { if (active) setTickets(owned); }).catch(() => {});
+    void refreshVault().catch(() => {});
     authenticatedGet<{ notifications: Array<{
       id: string; type: string; title: string; body: string; createdAt: string;
       readAt: string | null; dataJson?: { eventId?: string; ticketId?: string };
@@ -245,7 +264,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         }));
       }).catch(() => {});
     return () => { active = false; };
-  }, [identity?.id, loadVault]);
+  }, [identity?.id, refreshVault]);
 
   useEffect(() => {
     if (!identity) return;
@@ -287,7 +306,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       if (!marketController.signal.aborted) setMarketSnapshot({ owner: identity?.id, revision: marketplaceRevision, status: 'error', rows: [], ids: new Set() });
     });
     return () => marketController.abort();
-  }, [identity?.id, marketplaceRevision]);
+  }, [identity?.id, marketplaceRevision, marketSync]);
 
   useEffect(() => {
     // Restore notification dismissed + read state
@@ -316,6 +335,8 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       '/events/' + encodeURIComponent(event.id) + '/claim', { ticketTierId: tierId, quantity, checkoutKey },
     );
     const owned = await loadVault();
+    vaultRequest.current++;
+    setVaultFailed(false);
     setTickets(owned);
     const ticket = owned.find(item => item.id === result.tickets[0]);
     if (!ticket) throw new Error('Your ticket was issued. Open your Vault to retrieve it.');
@@ -328,15 +349,18 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
     await authenticatedRequest('/marketplace/listings', { ticketId: ticket.id, askingPrice: resalePrice });
     setMarketplaceRevision(revision => revision + 1);
-  }, []);
+    void refreshVault().catch(() => {});
+  }, [refreshVault]);
 
   const cancelListing = useCallback(async (listingId: string) => {
     await authenticatedRequest('/marketplace/' + encodeURIComponent(listingId), undefined, 'DELETE');
     setMarketplaceRevision(revision => revision + 1);
-  }, []);
+    void refreshVault().catch(() => {});
+  }, [refreshVault]);
 
   const transferTicket = useCallback(async (ticketId: string, recipientEmail: string) => {
     await authenticatedRequest('/tickets/' + encodeURIComponent(ticketId) + '/transfer', { toEmail: recipientEmail });
+    vaultRequest.current++;
     setTickets(owned => owned.filter(ticket => ticket.id !== ticketId));
   }, []);
 
@@ -484,7 +508,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,
-      refreshVault, purchaseTicket, refreshMarketplace, getTicketById, getEventById, getOrganizerEvents,
+      refreshVault, vaultFailed, purchaseTicket, refreshMarketplace, syncMarketplace, getTicketById, getEventById, getOrganizerEvents,
       updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
       resaleBalance, vaultBalanceHydrated, withdrawResaleFunds, balanceFailed, refreshBalance,

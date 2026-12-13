@@ -1,3 +1,5 @@
+import { useResaleRefresh } from '@/context/useResaleRefresh';
+import { availableListings, listingDeadline } from '@/context/marketplaceData';
 import { TicketArtwork } from '@/components/TicketArtwork';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
@@ -199,7 +201,9 @@ function VaultTicketCard({
 }) {
   const { colors: C } = useTheme();
   const router = useRouter();
-  const { marketplaceStatus, refreshMarketplace } = useApp();
+  const { marketplaceStatus, refreshMarketplace, vaultFailed, refreshVault } = useApp();
+  const reserved = ticket.listing?.status === 'reserved';
+  const beforeStart = listingDeadline({ eventStartsAt: ticket.eventStartsAt }) > Date.now();
   const unlock = ticket.transferUnlockAt ? Date.parse(ticket.transferUnlockAt) : 0;
   const checkCooldown = (action: () => void) => {
     if (unlock > Date.now()) {
@@ -253,9 +257,9 @@ function VaultTicketCard({
                 <Text style={styles.badgeText}>⬡ NFT</Text>
               </View>
             )}
-            {isListed && (
+            {(isListed || reserved) && (
               <View style={[styles.badge, { backgroundColor: '#F59E0BCC' }]}>
-                <Text style={styles.badgeText}>🏷 Listed</Text>
+                <Text style={styles.badgeText}>{reserved ? 'Reserved' : 'Listed'}</Text>
               </View>
             )}
           </View>
@@ -304,7 +308,7 @@ function VaultTicketCard({
             </Text>
           </Pressable>
 
-          {upcoming && (
+          {upcoming && beforeStart && !isListed && !reserved && !vaultFailed && marketplaceStatus === 'ready' && (
             <Pressable
               style={[styles.transferBtn2, { borderColor: C.border }]}
               onPress={() => checkCooldown(() => onTransfer(ticket))}
@@ -326,9 +330,15 @@ function VaultTicketCard({
         {upcoming && unlock > Date.now() && (
           <Text style={{ color: C.textSecondary }}>Transfers and resale unlock on {new Date(unlock).toLocaleString()}</Text>
         )}
-        {upcoming && getVaultCategory(ticket) === 'concert' && (
+        {upcoming && beforeStart && getVaultCategory(ticket) === 'concert' && (
           <View style={styles.resaleRow}>
-            {marketplaceStatus !== 'ready' ? (
+            {vaultFailed ? (
+              <Pressable onPress={() => void refreshVault().catch(() => {})}>
+                <Text style={{ color: C.primary }}>Could not verify ticket · Retry</Text>
+              </Pressable>
+            ) : reserved ? (
+              <Text style={{ color: C.textSecondary }}>Reserved for an offer or checkout</Text>
+            ) : marketplaceStatus !== 'ready' ? (
               <Pressable onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
                 <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Checking listing…' : 'Listing unavailable · Retry'}</Text>
               </Pressable>
@@ -798,13 +808,23 @@ export default function VaultScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
   const {
-    tickets, listedTicketIds, marketplace, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
+    tickets, listedTicketIds, marketplace, syncMarketplace, refreshVault, vaultFailed, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
     transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
     balanceFailed, refreshBalance, earned, pending,
   } = useApp();
   const router = useRouter();
 
   useFocusEffect(refreshBalance);
+  const sync = React.useCallback(() => {
+    if (!isAuthenticated) return;
+    syncMarketplace();
+    void refreshVault().catch(() => {});
+  }, [isAuthenticated, syncMarketplace, refreshVault]);
+  const deadline = marketplace.reduce((next, row) => {
+    const end = listingDeadline(row);
+    return end > Date.now() ? Math.min(next, end) : next;
+  }, Infinity);
+  const now = useResaleRefresh(sync, deadline);
 
   // All hooks before any early return
   const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
@@ -907,7 +927,9 @@ export default function VaultScreen() {
   }
 
   const ticketItems = tickets.filter(item => getVaultCategory(item) === 'concert');
-  const resaleListings = marketplace.filter(listing => Boolean(listing.ticketId));
+  const reservations = tickets.filter(t => t.listing?.status === 'reserved');
+  const resaleListings = availableListings(marketplace, now).filter(listing =>
+    Boolean(listing.ticketId) && !reservations.some(t => t.id === listing.ticketId));
   const activeListings = resaleListings.length;
   const currentCategory = CATEGORY_OPTIONS.find(option => option.value === categoryFilter) ?? CATEGORY_OPTIONS[0];
   const activeFilterCount =
@@ -963,7 +985,7 @@ export default function VaultScreen() {
   };
 
   const getListingId = (ticketId: string) =>
-    marketplace.find(l => l.ticketId === ticketId)?.id;
+    resaleListings.find(l => l.ticketId === ticketId)?.id;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
@@ -1008,6 +1030,9 @@ export default function VaultScreen() {
         })}
       </View>
 
+      {vaultFailed && <Pressable onPress={sync} style={{ padding: 12 }}>
+        <Text style={{ color: C.primary }}>Vault could not be refreshed. Tap to retry.</Text>
+      </Pressable>}
       {/* Stats grid */}
       {tickets.length > 0 && (
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -1213,8 +1238,8 @@ export default function VaultScreen() {
             getVaultCategory(item) === 'concert' ? (
               <VaultTicketCard
                 ticket={item}
-                isListed={listedTicketIds.has(item.id)}
-                listedListingId={getListingId(item.id)}
+                isListed={!!getListingId(item.id) || (item.listing?.status === 'active' && listingDeadline(item.listing) > now)}
+                listedListingId={getListingId(item.id) ?? item.listing?.id}
                 onListResale={setModalTicket}
                 onCancelListing={handleCancelListing}
                 onTransfer={setTransferTicketItem}
@@ -1276,11 +1301,14 @@ export default function VaultScreen() {
             </Pressable>
           </View>
 
+          {reservations.map(ticket => (
+            <Text key={ticket.id} style={{ color: C.text, padding: 12 }}>{ticket.eventTitle} · Reserved</Text>
+          ))}
           {marketplaceStatus !== 'ready' ? (
             <Pressable style={styles.resaleEmpty} onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
               <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Loading listings…' : 'Could not load listings. Retry'}</Text>
             </Pressable>
-          ) : resaleListings.length === 0 ? (
+          ) : resaleListings.length === 0 && !reservations.length ? (
             <View style={styles.resaleEmpty}>
               <View style={[styles.resaleEmptyIcon, { backgroundColor: C.surface }]}>
                 <Ionicons name="storefront-outline" size={30} color={C.textMuted} />
