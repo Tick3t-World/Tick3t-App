@@ -114,6 +114,8 @@ export interface User {
 }
 
 export type NotificationType =
+  | 'account'
+  | 'offer_update'
   | 'event_reminder'
   | 'offer_received'
   | 'listing_sold'

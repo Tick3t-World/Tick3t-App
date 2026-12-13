@@ -4,12 +4,12 @@ import { TICK3T_API_URL } from '@/constants/api';
 import { Alert, Platform } from "react-native";
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useAuth, authenticatedGet, authenticatedRequest, uploadProfileBanner } from './AuthContext';
-import DeviceStorage from '@react-native-async-storage/async-storage';
+import { useNotificationInbox } from './useNotificationInbox';
 import { Event, PurchasedTicket, User, AppNotification, NotifPrefs } from '@/types';
-import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount } from './notificationUtils';
+import { DEFAULT_NOTIF_PREFS } from './notificationUtils';
 import { clearCheckoutKey, durableCheckoutKey } from '@/components/retailCheckoutKey';
 
-const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
+
 
 export type EventCategory = import('./eventCategories').CatalogCategory | 'Username';
 
@@ -95,8 +95,11 @@ interface AppContextValue {
   unreadCount: number;
   markAllRead: () => void;
   markNotifRead: (id: string) => void;
-  dismissNotif: (id: string) => void;
-  dismissAllNotifs: () => void;
+  dismissNotifications: (ids: string[]) => void;
+  notificationStatus: 'loading' | 'ready' | 'error';
+  moreNotifications: boolean;
+  loadOlderNotifications: () => void;
+  refreshNotifications: () => void;
   notifPrefs: NotifPrefs;
   setNotifPrefs: (prefs: Partial<NotifPrefs>) => void;
   setPendingDismissedIds: (ids: Set<string>) => void;
@@ -121,12 +124,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 }
 
 function AccountAppProvider({ children, identity }: { children: React.ReactNode; identity: ReturnType<typeof useAuth>['user'] }) {
-  const prefix = 'tick3t.scoped.v1.' + (identity ? 'account.' + encodeURIComponent(identity.id) : 'guest') + '.';
-  const AsyncStorage = React.useMemo(() => ({
-    getItem: (key: string) => DeviceStorage.getItem(prefix + key),
-    setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
-    multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
-  }), [prefix]);
+  const inbox = useNotificationInbox(identity?.id);
   const [discoveryStatus, setDiscoveryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [discoveryRevision, setDiscoveryRevision] = useState(0);
   const [events, setEvents] = useState<Event[]>([]);
@@ -174,11 +172,8 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
   const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
   const [waitlistCounts, setWaitlistCounts] = useState<Record<string, number>>({});
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(new Set());
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
-  // IDs optimistically hidden during the undo window in NotificationCenter
-  const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
+
   const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance; payouts?: PayoutReceipt[] }>();
   const payoutBusy = React.useRef(false);
   const balance = balanceResult?.revision === balanceRevision ? balanceResult.data : undefined;
@@ -235,17 +230,6 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     if (!identity) return;
     let active = true;
     void refreshVault().catch(() => {});
-    authenticatedGet<{ notifications: Array<{
-      id: string; type: string; title: string; body: string; createdAt: string;
-      readAt: string | null; dataJson?: { eventId?: string; ticketId?: string };
-    }> }>('/users/me/notifications?limit=100').then(result => {
-      if (!active) return;
-      setNotifications(result.notifications.map(row => ({
-        id: row.id, type: row.type === 'ticket_transferred' ? 'transfer_received' : row.type === 'event_published' ? 'event_reminder' : row.type,
-        title: row.title, body: row.body, timestamp: row.createdAt, read: Boolean(row.readAt),
-        deepLink: row.dataJson?.eventId ? '/event/' + row.dataJson.eventId : undefined,
-      } as AppNotification)));
-    }).catch(() => {});
     authenticatedGet<Organizer[]>('/users/me/following')
       .then(rows => { if (active) setOrganizers(rows); })
       .catch(() => {});
@@ -315,22 +299,6 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     });
     return () => marketController.abort();
   }, [identity?.id, marketplaceRevision, marketSync]);
-
-  useEffect(() => {
-    // Restore notification dismissed + read state
-    AsyncStorage.getItem(NOTIF_DISMISSED_KEY).then(raw => {
-      if (raw) {
-        try {
-          const ids: string[] = JSON.parse(raw);
-          if (ids.length) {
-            const idSet = new Set(ids);
-            setDismissedNotifIds(idSet);
-            setNotifications(prev => prev.filter(n => !idSet.has(n.id)));
-          }
-        } catch { /* ignore */ }
-      }
-    });
-  }, []);
 
   const purchaseTicket = useCallback(async (event: Event, tierId: string, quantity: number) => {
     if (!identity) throw new Error('Sign in first');
@@ -431,45 +399,12 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     waitlistCounts[eventId] ?? events.find(event => event.id === eventId)?.waitlistCount
   ), [events, waitlistCounts]);
 
-  const markAllRead = useCallback(() => {
-    void authenticatedRequest('/users/me/notifications/read-all', {}).then(() => {
-      setNotifications(current => current.map(row => ({ ...row, read: true })));
-    }).catch(() => {});
-  }, []);
-
-  const markNotifRead = useCallback((id: string) => {
-    void authenticatedRequest('/users/me/notifications/' + encodeURIComponent(id) + '/read', undefined, 'PATCH').then(() => {
-      setNotifications(current => current.map(row => row.id === id ? { ...row, read: true } : row));
-    }).catch(() => {});
-  }, []);
-
-  const dismissNotif = useCallback((id: string) => {
-    setDismissedNotifIds(prev => {
-      const next = new Set([...prev, id]);
-      AsyncStorage.setItem(NOTIF_DISMISSED_KEY, JSON.stringify([...next]));
-      return next;
-    });
-    setNotifications(prev => prev.filter(n => n.id !== id));
-  }, []);
-
-  const dismissAllNotifs = useCallback(() => {
-    setNotifications(prev => {
-      const ids = prev.map(n => n.id);
-      setDismissedNotifIds(existing => {
-        const next = new Set([...existing, ...ids]);
-        AsyncStorage.setItem(NOTIF_DISMISSED_KEY, JSON.stringify([...next]));
-        return next;
-      });
-      return [];
-    });
-  }, []);
-
   const setNotifPrefs = useCallback((prefs: Partial<NotifPrefs>) => {
     const next = { ...notifPrefs, ...prefs };
     void authenticatedRequest('/users/me', { notificationPreferences: next }, 'PATCH')
-      .then(() => setNotifPrefsState(next))
+      .then(() => { setNotifPrefsState(next); inbox.refreshNotifications(); })
       .catch(() => Alert.alert('Could not save notification preferences'));
-  }, [notifPrefs]);
+  }, [notifPrefs, inbox.refreshNotifications]);
 
   const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
     if (payoutBusy.current || !balance || amount > balance.available) throw new Error('Review your payout balance.');
@@ -517,7 +452,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     setUser(current => ({ ...current, bannerImage: bannerUrl }));
   }, []);
 
-  const unreadCount = getUnreadNotificationCount(notifications, notifPrefs, pendingDismissedIds);
+
 
   return (
     <AppContext.Provider value={{
@@ -528,7 +463,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       getWaitlistCount,
       refreshVault, vaultFailed, purchaseTicket, refreshMarketplace, syncMarketplace, getTicketById, getEventById, getOrganizerEvents,
       updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
-      notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
+      ...inbox, notifPrefs, setNotifPrefs,
       resaleBalance, vaultBalanceHydrated, withdrawResaleFunds, balanceFailed, refreshBalance,
       earned: balance?.earned, pending: balance?.pending,
       recentPayouts: balance ? balanceResult?.payouts ?? [] : [],
