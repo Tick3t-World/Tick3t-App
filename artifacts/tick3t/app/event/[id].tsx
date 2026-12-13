@@ -344,7 +344,7 @@ export default function EventDetailScreen() {
                 ))}
               </View>
 
-              <GiftCheckoutPreview eventId={event.id} ticketTierId={tier.id} quantity={quantity} />
+              {tier.price > 0 && <GiftCheckoutPreview eventId={event.id} ticketTierId={tier.id} quantity={quantity} />}
 
               {/* Quantity picker */}
               <View style={styles.section}>
