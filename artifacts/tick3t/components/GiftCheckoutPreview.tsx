@@ -1,3 +1,4 @@
+import { openBrowserAsync } from "expo-web-browser";
 import { useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,6 +11,8 @@ import { clearCheckoutKey, durableCheckoutKey, existingCheckoutKey } from "@/com
 type Selection = { eventId: string; ticketTierId: string; quantity: number };
 type Quote = { currency: string; subtotalMinor: number; discountMinor: number; giftAppliedMinor: number; remainingDueMinor: number; checkoutAvailable: boolean };
 type Receipt = { paymentId: string; tickets: string[] };
+type HostedReceipt = Receipt & { status: "pending" | "completed" | "failed"; redirectUrl: string | null };
+const ticketsPath = "/payments/smilepay/tickets";
 type Wallet = { received: { id: string; design: string; currency: string; scope?: string; balanceMinor: number; revokedAt?: string; expiresAt?: string }[] };
 
 export default function GiftCheckoutPreview(props: Selection) {
@@ -23,6 +26,7 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
   const { refreshVault } = useApp();
   const { colors } = useTheme();
   const scope = "ticket-gift:" + eventId;
+  const partialScope = "partial-" + scope;
   const [open, setOpen] = useState(false);
   const [giftId, setGiftId] = useState("");
   const [voucherCode, setVoucherCode] = useState("");
@@ -30,6 +34,7 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
   const [error, setError] = useState("");
   const [result, setResult] = useState<{ key: string; quote: Quote }>();
   const [receipt, setReceipt] = useState<Receipt>();
+  const [hosted, setHosted] = useState<HostedReceipt>();
   const lock = useRef(false);
 
   const input = { eventId, ticketTierId, quantity, giftId: giftId || undefined, voucherCode: voucherCode.trim() || undefined };
@@ -40,6 +45,11 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
   });
   const saved = useQuery({
     queryKey: ["covered-checkout-key", userId, scope], queryFn: () => existingCheckoutKey(userId, scope), enabled: open,
+  });
+
+  const savedPartial = useQuery({
+    queryKey: ["partial-checkout-key", userId, partialScope],
+    queryFn: () => existingCheckoutKey(userId, partialScope), enabled: open,
   });
 
   async function run(operation: () => Promise<void>) {
@@ -57,10 +67,10 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
     }
   }
 
-  async function finish(completed: Receipt) {
+  async function finish(completed: Receipt, completedScope = scope) {
     setReceipt(completed);
     setResult(undefined);
-    await clearCheckoutKey(userId, scope).catch(() => {});
+    await clearCheckoutKey(userId, completedScope).catch(() => {});
     void saved.refetch();
     void wallet.refetch();
     void queries.invalidateQueries({ queryKey: ["gift-wallet", userId] });
@@ -75,10 +85,56 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
     });
   }
 
+  const checkHosted = (id: string) => authenticatedRequest<HostedReceipt>(ticketsPath + "/" + encodeURIComponent(id) + "/check", {});
+
+  async function showHosted(order: HostedReceipt, openPayment = false) {
+    setHosted(order);
+    void queries.invalidateQueries({ queryKey: ["smilepay-pending", userId, eventId] });
+    if (openPayment && order.redirectUrl) {
+      await openBrowserAsync(order.redirectUrl);
+      order = await checkHosted(order.paymentId);
+      setHosted(order);
+      void queries.invalidateQueries({ queryKey: ["smilepay-pending", userId, eventId] });
+    }
+    if (order.status === "completed") await finish(order, partialScope);
+    if (order.status === "failed") {
+      await clearCheckoutKey(userId, partialScope).catch(() => {});
+      setResult(undefined);
+      void wallet.refetch();
+      void queries.invalidateQueries({ queryKey: ["gift-wallet", userId] });
+    }
+    void savedPartial.refetch();
+  }
+
+  function recoverPartial() {
+    void run(async () => {
+      const requestKey = await existingCheckoutKey(userId, partialScope);
+      if (!requestKey) return;
+      const path = ticketsPath + "/event/" + encodeURIComponent(eventId) + "/attempt/" + encodeURIComponent(requestKey);
+      const { checkout } = await authenticatedRequest<{ checkout: HostedReceipt | null }>(path);
+      if (!checkout) throw new Error("No payment attempt was found. Review your quote before retrying.");
+      setHosted(checkout);
+      await showHosted(checkout.status === "pending" ? await checkHosted(checkout.paymentId) : checkout);
+    });
+  }
+
   function redeem() {
-    if (!quote?.checkoutAvailable) return;
+    if (!quote?.checkoutAvailable || hosted?.status === "pending") return;
     const { subtotalMinor, discountMinor, giftAppliedMinor } = quote;
     void run(async () => {
+      if (quote.remainingDueMinor > 0) {
+        const checkoutKey = await durableCheckoutKey(userId, partialScope);
+        const { giftId, voucherCode, ...selection } = input;
+        try {
+          await showHosted(await authenticatedRequest<HostedReceipt>(ticketsPath, {
+            ...selection, checkoutKey,
+            adjustments: { giftId, voucherCode, expected: { subtotalMinor, discountMinor, giftAppliedMinor } },
+          }), true);
+        } finally {
+          void savedPartial.refetch();
+        }
+        return;
+      }
       const requestKey = await durableCheckoutKey(userId, scope);
       try {
         await finish(await authenticatedRequest<Receipt>("/gifts/checkout/redeem", {
@@ -129,11 +185,17 @@ function Checkout({ eventId, ticketTierId, quantity, userId }: Selection & { use
           <View key={name} style={{ flexDirection: "row", justifyContent: "space-between" }}>
             <Text style={label}>{name}</Text><Text style={label}>{quote.currency} {(Number(value) / 100).toFixed(2)}</Text>
           </View>)}
-        {quote.checkoutAvailable ? button("Redeem and get tickets in sandbox", redeem, busy)
-          : <Text style={muted}>{quote.remainingDueMinor > 0
-            ? "These savings leave a balance. The separate ticket checkout charges the full price."
-            : "Redemption is currently unavailable."}</Text>}
+        {quote.checkoutAvailable ? button(quote.remainingDueMinor > 0 ? "Pay remaining balance in sandbox" : "Redeem and get tickets in sandbox",
+          redeem, busy || hosted?.status === "pending")
+          : <Text style={muted}>Redemption is currently unavailable.</Text>}
       </View>}
+      {hosted?.status === "pending" && <>
+        <Text style={muted}>Waiting for payment confirmation. Your tickets and savings are reserved.</Text>
+        {hosted.redirectUrl && button("Open Smile&Pay", () => void run(() => showHosted(hosted, true)), busy)}
+        {button("Check payment", () => void run(async () => showHosted(await checkHosted(hosted.paymentId))), busy)}
+      </>}
+      {hosted?.status === "failed" && <Text style={muted}>Payment ended. Reserved savings were released.</Text>}
+      {savedPartial.data && hosted?.status !== "pending" && button("Check previous balance payment", recoverPartial, busy)}
       {saved.data && button("Check previous redemption", recover, busy)}
       {busy && <Text accessibilityLiveRegion="polite" style={muted}>Updating checkout…</Text>}
       {!!error && <Text accessibilityLiveRegion="polite" style={muted}>{error}</Text>}
