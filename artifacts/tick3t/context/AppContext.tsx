@@ -1,3 +1,4 @@
+import { categoryLabel } from '@/context/eventCategories';
 import { TICK3T_API_URL } from '@/constants/api';
 import { Alert, Platform } from "react-native";
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
@@ -9,9 +10,7 @@ import { clearCheckoutKey, durableCheckoutKey } from '@/components/retailCheckou
 
 const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
 
-export type EventCategory =
-  | 'Music Festival' | 'Art & Culture' | 'Tech & Networking'
-  | 'Gaming' | 'Beach Party' | 'Fashion' | 'Username';
+export type EventCategory = import('./eventCategories').CatalogCategory | 'Username';
 
 export type MarketplaceListing = {
   id: string;
@@ -114,13 +113,12 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     const controller = new AbortController();
     async function loadEvents() {
       const all: Event[] = [];
-      const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
       for (let page=1; ;page++) {
         const response = await fetch(TICK3T_API_URL + '/events?limit=100&page='+page, {signal:controller.signal});
         if (!response.ok) throw new Error('Event discovery unavailable');
         const result = await response.json() as {events: Array<Omit<Partial<Event>,'category'> & {id:string; title:string; category:string}>; pagination:{totalPages:number}};
         for (const row of result.events) {
-          all.push({...row, category:categories[row.category] ?? 'All', date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
+          all.push({...row, category:categoryLabel(row.category), date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
         }
         if (page >= result.pagination.totalPages) break;
       }
@@ -238,7 +236,6 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     (async () => {
       const listings: MarketplaceListing[] = [];
       const ownIds = new Set<string>();
-      const categories: Record<string, EventCategory> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
       for (let page=1; ;page++) {
         const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page='+page,{signal:marketController.signal});
         if (!response.ok) throw new Error('Marketplace unavailable');
@@ -246,7 +243,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         for (const row of result.listings) {
           const own = !!identity && row.sellerId === identity.id;
           if (own && row.ticketId) ownIds.add(row.ticketId);
-          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categories[row.eventCategory ?? ''] ?? 'Art & Culture',tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
+          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categoryLabel(row.eventCategory),tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
         }
         if (page >= result.pagination.totalPages) break;
       }

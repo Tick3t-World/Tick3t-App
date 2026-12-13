@@ -1,11 +1,5 @@
-export type EventCategory =
-  | 'All'
-  | 'Music Festival'
-  | 'Art & Culture'
-  | 'Tech & Networking'
-  | 'Gaming'
-  | 'Beach Party'
-  | 'Fashion';
+import type { CatalogCategory } from '../context/eventCategories';
+export type EventCategory = 'All' | CatalogCategory;
 
 export interface TicketTier {
   id: string;

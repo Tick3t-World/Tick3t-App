@@ -1,3 +1,4 @@
+import { categoryLabel } from '@/context/eventCategories';
 import { TICK3T_API_URL } from '@/constants/api';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
@@ -34,8 +35,7 @@ export default function EventDetailScreen() {
       .then(async response => {
         if (!response.ok) throw new Error('Event unavailable');
         const row = await response.json();
-        const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
-        if (!controller.signal.aborted) setDetail({...row, category:categories[row.category] ?? 'All', location:row.location ?? '', fullAddress:row.fullAddress ?? '', image:row.image ?? '', organizer:row.organizer ?? '', description:row.description ?? '', tags:row.tags ?? [], amenities:row.amenities ?? [], tiers:(row.tiers ?? []).map((t:Event['tiers'][number])=>({...t,price:Number(t.price)}))});
+        if (!controller.signal.aborted) setDetail({...row, category:categoryLabel(row.category), location:row.location ?? '', fullAddress:row.fullAddress ?? '', image:row.image ?? '', organizer:row.organizer ?? '', description:row.description ?? '', tags:row.tags ?? [], amenities:row.amenities ?? [], tiers:(row.tiers ?? []).map((t:Event['tiers'][number])=>({...t,price:Number(t.price)}))});
       }).catch(() => { if (!controller.signal.aborted) setDetailError(true); });
     return () => controller.abort();
   }, [id,retry]);

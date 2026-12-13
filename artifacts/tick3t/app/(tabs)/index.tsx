@@ -1,3 +1,4 @@
+import { categoryTiles } from '@/context/eventCategories';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, TextInput,
@@ -18,19 +19,13 @@ import { EventCategory } from '@/types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_W = (SCREEN_WIDTH - 36 - 10) / 2;
 
-const CATEGORIES = [
-  { label: 'Music', tagline: 'Concerts & festivals', image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&h=300&fit=crop', cat: 'Music Festival' as EventCategory },
-  { label: 'Art', tagline: 'Galleries & showcases', image: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', cat: 'Art & Culture' as EventCategory },
-  { label: 'Tech', tagline: 'Conferences & summits', image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400&h=300&fit=crop', cat: 'Tech & Networking' as EventCategory },
-  { label: 'Gaming', tagline: 'Esports & championships', image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400&h=300&fit=crop', cat: 'Gaming' as EventCategory },
-];
-
 const DEFAULT_FILTERS: FilterState = { location: '', categories: [], dateFilter: 'Any time', minPrice: '', maxPrice: '' };
 
 export default function DiscoverScreen() {
   const { colors: C, isDark } = useTheme();
   const router = useRouter();
   const { events, watchlist, toggleWatchlist, unreadCount } = useApp();
+  const tiles = useMemo(() => categoryTiles(events), [events]);
   const savedCount = watchlist.size;
   const [showingSaved, setShowingSaved] = useState(false);
   const [notifVisible, setNotifVisible] = useState(false);
@@ -314,21 +309,21 @@ export default function DiscoverScreen() {
         ) : !showingSaved && (
           <>
             {/* ── Browse by Category ── */}
-            <View style={styles.section}>
+            {tiles.length > 0 && <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: C.text }]}>Browse by Category</Text>
               <View style={[styles.catGrid, { marginTop: 14 }]}>
-                {CATEGORIES.map(cat => (
-                  <Pressable key={cat.label} style={styles.catTile} onPress={() => setActiveCategory(cat.cat)}>
-                    <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                {tiles.map(cat => (
+                  <Pressable key={cat.label} style={[styles.catTile, { backgroundColor: C.primary }]} onPress={() => setActiveCategory(cat.label)}>
+                    {!!cat.image && <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />}
                     <View style={styles.catBottomScrim} />
                     <View style={styles.catContent}>
                       <Text style={styles.catLabel}>{cat.label}</Text>
-                      <Text style={styles.catTagline}>{cat.tagline}</Text>
+                      <Text style={styles.catTagline}>{cat.count} {cat.count === 1 ? 'event' : 'events'}</Text>
                     </View>
                   </Pressable>
                 ))}
               </View>
-            </View>
+            </View>}
 
             {/* ── Almost Sold Out ── */}
             {almostSoldOut.length > 0 && (

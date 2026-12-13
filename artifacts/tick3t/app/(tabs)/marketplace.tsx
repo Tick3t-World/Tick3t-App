@@ -1,3 +1,4 @@
+import { categoryLabels } from '@/context/eventCategories';
 import { useQuery } from '@tanstack/react-query';
 import { openBrowserAsync } from 'expo-web-browser';
 import { TICK3T_API_URL } from '@/constants/api';
@@ -16,7 +17,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useApp } from '@/context/AppContext';
 import { MarketplaceListing } from '@/context/AppContext';
 
-const CATEGORIES = ['All', 'Music Festival', 'Art & Culture', 'Tech & Networking', 'Gaming', 'Fashion', 'Username'];
+const CATEGORIES = ['All', ...Object.values(categoryLabels), 'Username'];
 const PRICE_RANGES = [
   { label: 'Any price', value: 'all' },
   { label: 'Under $100', value: 'under100' },
