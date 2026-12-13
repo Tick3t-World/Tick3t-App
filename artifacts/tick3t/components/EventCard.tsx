@@ -20,7 +20,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   const { colors: C } = useTheme();
   const soldOut = event.available === 0;
   const availPct = getAvailabilityPercent(event.available, event.total);
-  const almostGone = !soldOut && availPct >= 70;
+  const almostGone = event.available > 0 && event.total > 0 && event.available * 10 <= event.total * 3;
   const trending = event.attendees > 1000;
 
   // Heart animation

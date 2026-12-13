@@ -24,7 +24,7 @@ const DEFAULT_FILTERS: FilterState = { location: '', categories: [], dateFilter:
 export default function DiscoverScreen() {
   const { colors: C, isDark } = useTheme();
   const router = useRouter();
-  const { events, watchlist, toggleWatchlist, unreadCount } = useApp();
+  const { events, discoveryStatus, retryDiscovery, watchlist, toggleWatchlist, unreadCount } = useApp();
   const tiles = useMemo(() => categoryTiles(events), [events]);
   const savedCount = watchlist.size;
   const [showingSaved, setShowingSaved] = useState(false);
@@ -54,7 +54,7 @@ export default function DiscoverScreen() {
     return () => clearInterval(id);
   }, [slide, featured.length]);
 
-  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available < 100), [events]);
+  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.total > 0 && e.available * 10 <= e.total * 3), [events]);
   const trending = useMemo(() => events.filter(e => e.available > 0 && e.attendees >= 800), [events]);
 
   // Apply all filters
@@ -66,7 +66,7 @@ export default function DiscoverScreen() {
       e.location.toLowerCase().includes(q) ||
       e.organizer.toLowerCase().includes(q)
     );
-    if (activeCategory) pool = pool.filter(e => e.category === activeCategory);
+    if (activeCategory && activeCategory !== 'All') pool = pool.filter(e => e.category === activeCategory);
     if (activeFilters.location) pool = pool.filter(e => e.location.toLowerCase().includes(activeFilters.location.toLowerCase()));
     if (activeFilters.categories.length) pool = pool.filter(e => activeFilters.categories.includes(e.category));
     if (activeFilters.minPrice) pool = pool.filter(e => e.price >= Number(activeFilters.minPrice));
@@ -138,6 +138,13 @@ export default function DiscoverScreen() {
   const current = featured[slide] ?? featured[0];
 
   // Saved events list
+  function browseAll() {
+    setShowingSaved(false);
+    setSearchQuery('');
+    setActiveFilters(DEFAULT_FILTERS);
+    setActiveCategory('All');
+    scrollRef.current?.scrollTo({ y: 360, animated: true });
+  }
   const savedEvents = useMemo(() => events.filter(e => watchlist.has(e.id)), [events, watchlist]);
 
   return (
@@ -149,7 +156,7 @@ export default function DiscoverScreen() {
         {/* ── Hero slideshow (full-bleed, search bar is sticky outside) ──── */}
         <View style={styles.heroWrap}>
           {/* Background images */}
-          {featured.map((s, i) => (
+          {featured.map((s, i) => !!s.image && (
             <Image key={s.id} source={{ uri: s.image }}
               style={[StyleSheet.absoluteFillObject, { opacity: i === slide ? 1 : 0 }]}
               resizeMode="cover"
@@ -192,14 +199,14 @@ export default function DiscoverScreen() {
               </Pressable>
               <Pressable
                 style={styles.ctaOutline}
-                onPress={() => scrollRef.current?.scrollTo({ y: 580, animated: true })}
+                onPress={browseAll}
               >
                 <Text style={styles.ctaOutlineText}>Browse Events</Text>
               </Pressable>
             </View>
           </Animated.View> : <View style={styles.slideInfo}>
             <Text style={styles.heroTitle}>Life happens live</Text>
-            <Pressable style={styles.ctaWhite} onPress={() => scrollRef.current?.scrollTo({ y: 580, animated: true })}>
+            <Pressable style={styles.ctaWhite} onPress={browseAll}>
               <Text style={styles.ctaWhiteText}>Browse Events</Text>
             </Pressable>
           </View>}
@@ -225,6 +232,18 @@ export default function DiscoverScreen() {
           </View>}
         </View>
 
+        {discoveryStatus !== 'ready' || events.length === 0 ? (
+          <View style={styles.section}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text }}>
+              {discoveryStatus === 'error' ? 'Could not load events.' : discoveryStatus === 'loading' ? 'Loading events…' : 'No upcoming events yet.'}
+            </Text>
+            {discoveryStatus !== 'loading' && (
+              <Pressable accessibilityRole="button" onPress={retryDiscovery}>
+                <Text style={{ color: C.primary, paddingVertical: 14 }}>{discoveryStatus === 'error' ? 'Retry' : 'Refresh'}</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : <>
         {/* ── Saved events ──────────────────────────────────────────────────── */}
         {showingSaved && (
           <View style={styles.section}>
@@ -351,12 +370,12 @@ export default function DiscoverScreen() {
             )}
 
             {/* ── Trending Events ── */}
-            <View style={styles.section}>
+            {trending.length > 0 && <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: C.text }]}>Trending Events</Text>
               <Pressable
                   style={[styles.viewAllPill, { borderColor: C.border }]}
-                  onPress={() => { setSearchQuery(''); setActiveCategory(null); setActiveFilters(DEFAULT_FILTERS); scrollRef.current?.scrollTo({ y: 580, animated: true }); }}
+                  onPress={browseAll}
                 >
                   <Text style={[styles.viewAllText, { color: C.textSecondary }]}>View all</Text>
                 </Pressable>
@@ -364,13 +383,13 @@ export default function DiscoverScreen() {
               <View style={styles.twoCol}>
                 {trending.map(e => <EventCard key={e.id} event={e} variant="grid" />)}
               </View>
-            </View>
+            </View>}
 
             {/* ── See All CTA ── */}
             <View style={styles.ctaRow}>
               <Pressable
                 style={[styles.seeAllBtn, { backgroundColor: C.primary }]}
-                onPress={() => router.push('/(tabs)/marketplace')}
+                onPress={browseAll}
               >
                 <Ionicons name="calendar-outline" size={16} color="#fff" />
                 <Text style={styles.seeAllText}>See All Events</Text>
@@ -386,22 +405,22 @@ export default function DiscoverScreen() {
                 {[
                   {
                     icon: 'cube-outline' as const,
-                    title: 'NFT Tickets',
-                    desc: 'Every ticket lives on the TON blockchain — unforgeable, yours forever.',
+                    title: 'Ticket Vault',
+                    desc: 'Open your tickets and retrieve admission codes in your Vault.',
                     gradColors: ['#1a2a4a', '#0f1e35'] as [string, string],
                     accent: '#60A5FA',
                   },
                   {
                     icon: 'shield-checkmark-outline' as const,
-                    title: 'Secure Payments',
-                    desc: 'Encrypted checkout powered by Paynow for instant, safe transactions.',
+                    title: 'Saved Events',
+                    desc: 'Save events to find them again when you sign in.',
                     gradColors: ['#1a3a2a', '#0f2820'] as [string, string],
                     accent: '#34d399',
                   },
                   {
                     icon: 'storefront-outline' as const,
-                    title: 'Verified Resale',
-                    desc: 'Buy and sell tickets with confidence — every listing is identity-verified.',
+                    title: 'Ticket Resale',
+                    desc: 'Browse resale listings and make offers on available tickets.',
                     gradColors: ['#2a1a3a', '#1f1030'] as [string, string],
                     accent: '#a78bfa',
                   },
@@ -431,6 +450,7 @@ export default function DiscoverScreen() {
             <View style={{ height: 32 }} />
           </>
         )}
+        </>}
       </ScrollView>
 
       {/* ── Sticky search header (floats above ScrollView) ──────────────── */}

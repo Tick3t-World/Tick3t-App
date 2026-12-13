@@ -72,7 +72,7 @@ export default function EventDetailScreen() {
   const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[],currency:event.currency};
   const total = tier.price * quantity;
   const availPct = event.total > 0 ? Math.min(100, event.attendees / event.total * 100) : 0;
-  const almostGone = !soldOut && availPct >= 70;
+  const almostGone = event.available > 0 && event.total > 0 && event.available * 10 <= event.total * 3;
   const inWaitlist = joinedWaitlist.has(event.id);
   const isWatched = watchlist.has(event.id);
   const waitlistCount = getWaitlistCount(event.id) ?? event.waitlistCount ?? 0;

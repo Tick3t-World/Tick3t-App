@@ -48,6 +48,8 @@ type Organizer = { id: string; name: string | null; verified: boolean; followerC
 
 interface AppContextValue {
   events: Event[];
+  discoveryStatus: 'loading' | 'ready' | 'error';
+  retryDiscovery: () => void;
   tickets: PurchasedTicket[];
   user: User | null;
   marketplace: MarketplaceListing[];
@@ -108,9 +110,12 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
     multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
   }), [prefix]);
+  const [discoveryStatus, setDiscoveryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [discoveryRevision, setDiscoveryRevision] = useState(0);
   const [events, setEvents] = useState<Event[]>([]);
   useEffect(() => {
     const controller = new AbortController();
+    setDiscoveryStatus('loading');
     async function loadEvents() {
       const all: Event[] = [];
       for (let page=1; ;page++) {
@@ -122,11 +127,14 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
         }
         if (page >= result.pagination.totalPages) break;
       }
-      if (!controller.signal.aborted) setEvents(all);
+      if (!controller.signal.aborted) {
+        setEvents(all);
+        setDiscoveryStatus('ready');
+      }
     }
-    loadEvents().catch(() => { if (!controller.signal.aborted) setEvents([]); });
+    loadEvents().catch(() => { if (!controller.signal.aborted) setDiscoveryStatus('error'); });
     return () => controller.abort();
-  }, []);
+  }, [discoveryRevision]);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
   const [balanceRevision, setBalanceRevision] = useState(0);
   const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
@@ -442,6 +450,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
 
   return (
     <AppContext.Provider value={{
+      discoveryStatus, retryDiscovery: () => setDiscoveryRevision(n => n + 1),
       events, tickets, user, marketplace, listedTicketIds, followedOrganizers, organizers,
       connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
