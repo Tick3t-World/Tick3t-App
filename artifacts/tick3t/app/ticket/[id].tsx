@@ -107,7 +107,7 @@ export default function TicketDetailScreen() {
                 <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
                   <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
                 </View>
-                {ticket.isNFT && (
+                {ticket.isNFT && ticket.tonNftAddress && (
                   <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
                     <Text style={styles.badgeText}>⬡ NFT</Text>
                   </View>
@@ -162,7 +162,7 @@ export default function TicketDetailScreen() {
               { label: 'QUANTITY', value: `×${ticket.quantity}` },
               { label: 'TOTAL PAID', value: `$${ticket.totalPaid}` },
               { label: 'PURCHASED', value: formatPurchaseDate(ticket.purchasedAt) },
-               { label: 'STATUS', value: cancelled ? 'Cancelled' : upcoming ? 'Active' : 'Used' },
+               { label: 'STATUS', value: cancelled ? 'Cancelled' : upcoming ? 'Active' : ticket.admissionStatus === 'used' ? 'Used' : 'Past' },
             ].map((row, i) => (
               <View key={i} style={[styles.detailRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
                 <Text style={[styles.detailLabel, { color: C.textMuted }]}>{row.label}</Text>
@@ -173,11 +173,11 @@ export default function TicketDetailScreen() {
         </View>
 
         {/* NFT info */}
-        {ticket.isNFT && (
+        {ticket.isNFT && ticket.tonNftAddress && (
           <View style={[styles.nftCard, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
             <Text style={[styles.nftTitle, { color: '#818CF8' }]}>⬡ NFT Ticket on TON Blockchain</Text>
             <Text style={[styles.nftDesc, { color: C.textSecondary }]}>
-              This ticket is a verified NFT secured on the TON blockchain. It is unique, tamper-proof, and transferable. Connect your TON wallet to claim full ownership.
+              TON address · {ticket.tonNftAddress}
             </Text>
 
           </View>

@@ -199,6 +199,14 @@ function VaultTicketCard({
   const { colors: C } = useTheme();
   const router = useRouter();
   const { marketplaceStatus, refreshMarketplace } = useApp();
+  const unlock = ticket.transferUnlockAt ? Date.parse(ticket.transferUnlockAt) : 0;
+  const checkCooldown = (action: () => void) => {
+    if (unlock > Date.now()) {
+      Alert.alert('Ticket cooldown', 'Transfers and resale unlock on ' + new Date(unlock).toLocaleString());
+      return;
+    }
+    action();
+  };
   const upcoming = ticket.status === 'upcoming';
   const cancelled = ticket.status === 'cancelled';
   const statusColor = getItemStatusColor(ticket);
@@ -297,7 +305,7 @@ function VaultTicketCard({
           {upcoming && (
             <Pressable
               style={[styles.transferBtn2, { borderColor: C.border }]}
-              onPress={() => onTransfer(ticket)}
+              onPress={() => checkCooldown(() => onTransfer(ticket))}
             >
               <Ionicons name="arrow-redo-outline" size={14} color={C.textSecondary} />
               <Text style={[styles.viewBtnText, { color: C.textSecondary }]}>Transfer</Text>
@@ -313,6 +321,9 @@ function VaultTicketCard({
           </Pressable>
         </View>
 
+        {upcoming && unlock > Date.now() && (
+          <Text style={{ color: C.textSecondary }}>Transfers and resale unlock on {new Date(unlock).toLocaleString()}</Text>
+        )}
         {upcoming && getVaultCategory(ticket) === 'concert' && (
           <View style={styles.resaleRow}>
             {marketplaceStatus !== 'ready' ? (
@@ -330,7 +341,7 @@ function VaultTicketCard({
             ) : (
               <Pressable
                 style={[styles.resaleBtn, { backgroundColor: C.primary }]}
-                onPress={() => onListResale(ticket)}
+                onPress={() => checkCooldown(() => onListResale(ticket))}
               >
                 <Ionicons name="storefront-outline" size={14} color="#fff" />
                 <Text style={styles.resaleBtnText}>List for Resale</Text>

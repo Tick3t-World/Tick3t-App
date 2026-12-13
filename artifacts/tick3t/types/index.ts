@@ -44,6 +44,9 @@ export type VaultItemCategory =
   | 'username';
 
 export interface PurchasedTicket {
+  transferUnlockAt?: string | null;
+  tonNftAddress?: string | null;
+  admissionStatus?: string;
   id: string;
   eventId: string;
   eventTitle: string;

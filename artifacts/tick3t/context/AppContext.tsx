@@ -182,7 +182,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       for (const row of result.tickets) {
         if (row.status === 'transferred') continue;
         owned.push({
-          ...row, status: row.vaultStatus, quantity: 1, totalPaid: row.purchasePrice ?? 0,
+          ...row, admissionStatus: row.status, status: row.vaultStatus, quantity: 1, totalPaid: row.purchasePrice ?? 0,
           keyCode: '', eventId: row.eventId ?? '', eventTitle: row.eventTitle ?? '',
           eventDate: row.eventDate ?? '', eventTime: row.eventTime ?? '', eventLocation: row.eventLocation ?? '',
           eventImage: row.eventImage ?? '', tierName: row.tierName ?? '', tierPrice: row.tierPrice ?? 0,
