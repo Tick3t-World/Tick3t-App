@@ -618,6 +618,7 @@ function WithdrawalModal({
   const [payoutDetails, setPayoutDetails] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const busy = React.useRef(false);
   const [doneAmount, setDoneAmount] = useState<number | null>(null);
 
   const reset = () => {
@@ -629,15 +630,17 @@ function WithdrawalModal({
   };
 
   const handleClose = () => {
+    if (busy.current) return;
     reset();
     onClose();
   };
 
   const handleWithdraw = async () => {
+    if (busy.current) return;
     const value = Number(amount);
     const destination = payoutDetails.trim();
-    if (!Number.isFinite(value) || value <= 0) {
-      setError('Enter a valid withdrawal amount.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(amount.trim()) || !Number.isFinite(value) || value <= 0) {
+      setError('Enter a positive USD amount with up to two decimal places.');
       return;
     }
     if (value > balance) {
@@ -650,13 +653,18 @@ function WithdrawalModal({
     }
 
     setError('');
+    busy.current = true;
     setLoading(true);
     try {
       await onConfirm(value, destination);
+      setPayoutDetails('');
       setDoneAmount(value);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Withdrawal could not be completed.');
+    } catch {
+      reset();
+      onClose();
+      Alert.alert('Payout request could not be confirmed', 'Check recent requests and the available balance before trying again.');
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   };
@@ -684,7 +692,7 @@ function WithdrawalModal({
             <>
               <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Earnings</Text>
               <Text style={[styles.modalSub, { color: C.textMuted }]}>
-                Transfer proceeds from sold tickets to PayNow or a TON wallet.
+                Request a bank transfer from your available earnings.
               </Text>
 
               <View style={[styles.withdrawBalance, { backgroundColor: C.background, borderColor: C.border }]}>
@@ -699,12 +707,13 @@ function WithdrawalModal({
                   style={[styles.input, { color: C.text }]}
                   placeholder={balance.toFixed(2)}
                   placeholderTextColor={C.textMuted}
+                  editable={!loading}
                   value={amount}
                   onChangeText={text => { setAmount(text); setError(''); }}
                   keyboardType="decimal-pad"
                   testID="withdraw-amount-input"
                 />
-                <Pressable onPress={() => setAmount(balance.toFixed(2))}>
+                <Pressable disabled={loading} onPress={() => setAmount(balance.toFixed(2))}>
                   <Text style={[styles.maxText, { color: C.primary }]}>MAX</Text>
                 </Pressable>
               </View>
@@ -716,6 +725,8 @@ function WithdrawalModal({
                   style={[styles.input, { color: C.text }]}
                   placeholder="Bank account details"
                   placeholderTextColor={C.textMuted}
+                  editable={!loading}
+                  maxLength={500}
                   value={payoutDetails}
                   onChangeText={text => { setPayoutDetails(text); setError(''); }}
                   autoCapitalize="none"
@@ -742,7 +753,7 @@ function WithdrawalModal({
                   disabled={loading || balance <= 0}
                   testID="confirm-withdraw-button"
                 >
-                  {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.transferBtnText}>Withdraw Funds</Text>}
+                  {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.transferBtnText}>Request Payout</Text>}
                 </Pressable>
               </View>
             </>
@@ -810,7 +821,7 @@ export default function VaultScreen() {
   const {
     tickets, listedTicketIds, marketplace, syncMarketplace, refreshVault, vaultFailed, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
     transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
-    balanceFailed, refreshBalance, earned, pending,
+    balanceFailed, refreshBalance, earned, pending, recentPayouts,
   } = useApp();
   const router = useRouter();
 
@@ -1064,7 +1075,7 @@ export default function VaultScreen() {
         </View>
       ) : categoryFilter === 'concert' && ticketItems.length > 0 && (
         <View style={[styles.nftBanner, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
-          <Text style={styles.nftBannerText}>⬡ Your tickets are NFTs on the TON blockchain · Show QR at entry</Text>
+          <Text style={styles.nftBannerText}>Open your ticket to show its admission QR at entry.</Text>
         </View>
       )}
 
@@ -1288,6 +1299,20 @@ export default function VaultScreen() {
           </Pressable>
 
           <View style={styles.resaleSectionHeader}>
+            <Text style={[styles.sectionTitle, { color: C.text }]}>Recent payout requests</Text>
+            <Pressable accessibilityRole="button" onPress={refreshBalance}>
+              <Text style={{ color: C.primary }}>Refresh</Text>
+            </Pressable>
+          </View>
+          {vaultBalanceHydrated && !recentPayouts.length && <Text style={{ color: C.textMuted }}>No payout requests yet.</Text>}
+          {recentPayouts.slice(0, 5).map(row => (
+            <View key={row.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.border }}>
+              <Text style={{ color: C.text, fontWeight: '600' }}>{row.currency} {row.amount} · {row.status}</Text>
+              <Text style={{ color: C.textMuted, fontSize: 12 }}>{new Date(row.requestedAt).toLocaleString()} · #{row.id.slice(-8)}</Text>
+            </View>
+          ))}
+
+          <View style={styles.resaleSectionHeader}>
             <View>
               <Text style={[styles.sectionTitle, { color: C.text }]}>Your listings</Text>
               <Text style={[styles.sectionSub, { color: C.textMuted }]}>Tickets and usernames currently for sale</Text>
@@ -1364,8 +1389,9 @@ export default function VaultScreen() {
         balance={resaleBalance}
         onClose={() => setWithdrawVisible(false)}
         onConfirm={async (amount, payoutDetails) => {
-          await withdrawResaleFunds(amount, payoutDetails);
-          showSuccess(`Withdrawal of $${amount.toFixed(2)} requested.`);
+          const receipt = await withdrawResaleFunds(amount, payoutDetails);
+          if (receipt.status === 'failed') throw new Error('Request failed');
+          showSuccess('Payout #' + receipt.id.slice(-8) + ' · ' + receipt.status);
         }}
       />
 

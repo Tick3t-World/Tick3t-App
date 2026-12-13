@@ -1,3 +1,4 @@
+import SupportConversation from '@/components/SupportConversation';
 import { TICK3T_API_URL } from '@/constants/api';
 import React, { useState, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -671,27 +672,7 @@ export default function ProfileScreen() {
 
       {/* ── Help & Support Modal ─────────────────────────────────── */}
       <BottomSheet visible={helpModal} onClose={() => setHelpModal(false)} title="Help & Support">
-        {[
-          { icon: 'mail-outline' as const, title: 'Email Support', desc: 'support@tick3t.app', onPress: () => Alert.alert('Email us', 'Send your query to support@tick3t.app') },
-          { icon: 'chatbubble-ellipses-outline' as const, title: 'Live Chat', desc: 'Avg. response < 2 minutes', onPress: () => Alert.alert('Live Chat', 'Live chat opens Mon–Fri 9am–6pm CAT.') },
-          { icon: 'document-text-outline' as const, title: 'FAQs', desc: 'Browse common questions', onPress: () => Alert.alert('FAQs', 'How do I get my ticket?\n→ Tickets appear instantly in your Vault.\n\nHow do I resell a ticket?\n→ Tap "List for Resale" in your Vault.\n\nHow are tickets verified?\n→ Every ticket is an NFT on the TON blockchain.') },
-          { icon: 'bug-outline' as const, title: 'Report a Bug', desc: 'Help us improve the app', onPress: () => Alert.alert('Report Bug', 'Please email bugs@tick3t.app with a description and your device model. Thank you!') },
-        ].map((item, i) => (
-          <Pressable
-            key={i}
-            style={[styles.helpRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}
-            onPress={item.onPress}
-          >
-            <View style={[styles.helpIcon, { backgroundColor: C.surface }]}>
-              <Ionicons name={item.icon} size={18} color={C.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.helpTitle, { color: C.text }]}>{item.title}</Text>
-              <Text style={[styles.helpDesc, { color: C.textMuted }]}>{item.desc}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-          </Pressable>
-        ))}
+        {helpModal && authUser && <SupportConversation key={authUser.id} account={authUser.id} />}
       </BottomSheet>
 
       <BottomSheet visible={bannerSheet} onClose={() => setBannerSheet(false)} title="Profile banner">

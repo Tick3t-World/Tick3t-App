@@ -127,7 +127,7 @@ export default function SignUpScreen() {
               {/* NFT note */}
               <View style={styles.nftNote}>
                 <Ionicons name="shield-checkmark-outline" size={14} color="rgba(129,140,248,0.7)" />
-                <Text style={styles.nftNoteText}>Every ticket you buy is an NFT on the TON blockchain</Text>
+                <Text style={styles.nftNoteText}>Find your issued tickets and admission codes in the Vault.</Text>
               </View>
             </View>
 

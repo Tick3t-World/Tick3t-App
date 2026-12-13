@@ -46,6 +46,11 @@ export type MarketplaceListing = {
   vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;
 };
 
+type PayoutReceipt = {
+  id: string; currency: string; amount: string; status: string; requestedAt: string; requestKey: string | null;
+};
+type Balance = { requestKey: string; available: number; earned: number; pending: number; currency: string };
+
 // ── Context interface ─────────────────────────────────────────────────────────
 
 type Organizer = { id: string; name: string | null; verified: boolean; followerCount: number };
@@ -101,7 +106,8 @@ interface AppContextValue {
   refreshBalance: () => void;
   earned: number | undefined;
   pending: number | undefined;
-  withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<void>;
+  recentPayouts: PayoutReceipt[];
+  withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<PayoutReceipt>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -173,8 +179,8 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   // IDs optimistically hidden during the undo window in NotificationCenter
   const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
-  type Balance = { available: number; earned: number; pending?: number; currency: string };
-  const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance }>();
+  const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance; payouts?: PayoutReceipt[] }>();
+  const payoutBusy = React.useRef(false);
   const balance = balanceResult?.revision === balanceRevision ? balanceResult.data : undefined;
   const balanceFailed = balanceResult?.revision === balanceRevision && !balance;
   const vaultBalanceHydrated = Boolean(balance);
@@ -269,11 +275,13 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   useEffect(() => {
     if (!identity) return;
     let active = true;
-    authenticatedGet<Balance>('/account/balance')
-      .then(data => {
-        if (data.currency !== 'USD' || !Number.isFinite(data.available) || !Number.isFinite(data.earned) ||
-            (data.pending !== undefined && !Number.isFinite(data.pending))) throw new Error('Invalid account balance');
-        if (active) setBalanceResult({ revision: balanceRevision, data });
+    authenticatedGet<{ balance: Balance; payouts: PayoutReceipt[] }>('/account/payouts')
+      .then(({ balance: data, payouts }) => {
+        if (!/^[a-f0-9]{64}$/.test(data.requestKey) || data.currency !== 'USD' ||
+            ![data.available, data.earned, data.pending].every(Number.isFinite) || !Array.isArray(payouts)) {
+          throw new Error('Invalid account balance');
+        }
+        if (active) setBalanceResult({ revision: balanceRevision, data, payouts });
       })
       .catch(() => { if (active) setBalanceResult({ revision: balanceRevision }); });
     return () => { active = false; };
@@ -464,9 +472,19 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, [notifPrefs]);
 
   const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
-    await authenticatedRequest('/account/payouts', { amount, method: 'bank_transfer', notes: payoutDetails });
-    setBalanceRevision(current => current + 1);
-  }, []);
+    if (payoutBusy.current || !balance || amount > balance.available) throw new Error('Review your payout balance.');
+    payoutBusy.current = true;
+    try {
+      const receipt = await authenticatedRequest<PayoutReceipt>('/account/payouts', {
+        requestKey: balance.requestKey, amount, method: 'bank_transfer', notes: payoutDetails,
+      });
+      if (receipt.requestKey !== balance.requestKey) throw new Error('Unconfirmed payout');
+      return receipt;
+    } finally {
+      payoutBusy.current = false;
+      refreshBalance();
+    }
+  }, [balance, refreshBalance]);
 
   const toggleFollowOrganizer = useCallback(async (organizerId: string) => {
     const following = organizers.some(organizer => organizer.id === organizerId);
@@ -513,6 +531,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
       resaleBalance, vaultBalanceHydrated, withdrawResaleFunds, balanceFailed, refreshBalance,
       earned: balance?.earned, pending: balance?.pending,
+      recentPayouts: balance ? balanceResult?.payouts ?? [] : [],
     }}>
       {children}
     </AppContext.Provider>
