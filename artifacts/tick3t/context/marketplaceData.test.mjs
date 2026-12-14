@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availableListings, collectListings, verifiedSellerCount } from './marketplaceData.ts';
+import { suggestedOffer, validOffer, availableListings, collectListings, verifiedSellerCount } from './marketplaceData.ts';
 
 test('paged listings deduplicate listings and count distinct verified sellers', async () => {
   const row = { id: 'one', sellerId: 'a', sellerVerified: true };
@@ -35,4 +35,15 @@ test('open catalog drops listings at expiry or event start, including after resu
   assert.deepEqual(availableListings(rows, 999).map(row => row.id), [1, 2, 4]);
   assert.deepEqual(availableListings(rows, 1000).map(row => row.id), [2]);
   assert.deepEqual(availableListings(rows, 8000), []);
+});
+
+test('offer suggestions use the asking price in cents and never round to zero', () => {
+  assert.equal(suggestedOffer(0.01, 85), '0.01');
+  assert.equal(suggestedOffer(4.20, 90), '3.78');
+  assert.equal(suggestedOffer(12.50, 95), '11.88');
+});
+
+test('offer entry respects the API amount bounds and precision', () => {
+  for (const value of ['0.01', '4.2', '99999999.99']) assert.equal(validOffer(value), true);
+  for (const value of ['0', '-2', '1.003', '1e3', '100000000', '']) assert.equal(validOffer(value), false);
 });

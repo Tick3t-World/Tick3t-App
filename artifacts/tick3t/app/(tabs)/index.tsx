@@ -24,7 +24,7 @@ const DEFAULT_FILTERS: FilterState = { location: '', categories: [], dateFilter:
 export default function DiscoverScreen() {
   const { colors: C, isDark } = useTheme();
   const router = useRouter();
-  const { events, discoveryStatus, retryDiscovery, watchlist, toggleWatchlist, unreadCount } = useApp();
+  const { events, discoveryStatus, retryDiscovery, watchlist, savedState, unreadCount } = useApp();
   const tiles = useMemo(() => categoryTiles(events), [events]);
   const savedCount = watchlist.size;
   const [showingSaved, setShowingSaved] = useState(false);
@@ -263,7 +263,11 @@ export default function DiscoverScreen() {
                 </Pressable>
               )}
             </View>
-            {savedEvents.length === 0 ? (
+            {savedState.status !== 'ready' ? (
+              <Pressable style={styles.savedEmptyBox} disabled={savedState.status === 'loading'} onPress={savedState.retry}>
+                <Text style={{ color: C.text }}>{savedState.status === 'error' ? 'Saved events unavailable. Tap to retry.' : 'Checking saved events…'}</Text>
+              </Pressable>
+            ) : savedEvents.length === 0 ? (
               <View style={styles.savedEmptyBox}>
                 <Ionicons name="heart-outline" size={52} color={C.textMuted} />
                 <Text style={[styles.savedEmptyTitle, { color: C.text }]}>No saved events yet</Text>

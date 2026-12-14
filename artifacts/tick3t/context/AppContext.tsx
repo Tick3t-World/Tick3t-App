@@ -1,3 +1,4 @@
+import { useAccountList, type ListState } from './useAccountList';
 import { collectListings, type ListingPage } from './marketplaceData';
 import { categoryLabel } from '@/context/eventCategories';
 import { TICK3T_API_URL } from '@/constants/api';
@@ -67,6 +68,9 @@ interface AppContextValue {
   listedTicketIds: Set<string>;
   followedOrganizers: Set<string>;
   organizers: Organizer[];
+  followState: ListState;
+  savedState: ListState;
+  waitlistState: ListState;
   profileStatus: 'loading' | 'ready' | 'error';
   reloadProfile: () => void;
   socialBusy: boolean;
@@ -169,7 +173,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const marketplaceStatus = snapshot?.status ?? 'loading';
   const marketplace = snapshot?.rows ?? [];
   const listedTicketIds = snapshot?.ids ?? new Set<string>();
-  const [organizers, setOrganizers] = useState<Organizer[]>([]);
+  const follows = useAccountList<Organizer>(identity?.id, '/users/me/following', row => !!row.id);
+  const saved = useAccountList<string>(identity?.id, '/users/me/saved-events', value => typeof value === 'string');
+  const waits = useAccountList<{ eventId: string }>(identity?.id, '/events/waitlist', row => !!row.eventId);
+  const organizers = follows.rows;
   const followedOrganizers = new Set(organizers.map(organizer => organizer.id));
   const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [profileAttempt, retryProfile] = useState(0);
@@ -180,9 +187,9 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, []);
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
   const [primarySocial, setPrimarySocialState] = useState<string | null>(null);
-  const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
-  const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
-  const [waitlistCounts, setWaitlistCounts] = useState<Record<string, number>>({});
+  const joinedWaitlist = new Set(waits.rows.map(row => row.eventId));
+  const watchlist = React.useMemo(() => new Set(saved.rows), [saved.rows]);
+  const [waitlistCounts, setWaitlistCounts] = useState<Record<string, number | undefined>>({});
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
 
   const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance; payouts?: PayoutReceipt[] }>();
@@ -239,18 +246,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
 
   useEffect(() => {
     if (!identity) return;
-    let active = true;
     void refreshVault().catch(() => {});
-    authenticatedGet<Organizer[]>('/users/me/following')
-      .then(rows => { if (active) setOrganizers(rows); })
-      .catch(() => {});
-    authenticatedGet<string[]>('/users/me/saved-events')
-      .then(ids => { if (active) setWatchlist(new Set(ids)); })
-      .catch(() => {});
-    authenticatedGet<{ eventId: string }[]>('/events/waitlist')
-      .then(entries => { if (active) setJoinedWaitlist(new Set(entries.map(entry => entry.eventId))); })
-      .catch(() => {});
-    return () => { active = false; };
   }, [identity?.id, refreshVault]);
 
   useEffect(() => {
@@ -396,36 +392,32 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
       .catch(() => Alert.alert('Could not confirm the primary social handle'));
   }, [saveSocial]);
 
-  const toggleWaitlist = useCallback(async (eventId: string) => {
+  const toggleWaitlist = async (eventId: string) => {
     const joined = joinedWaitlist.has(eventId);
     const path = '/events/' + encodeURIComponent(eventId) + '/waitlist/member';
-    await authenticatedRequest(path, joined ? undefined : {}, joined ? 'DELETE' : 'POST');
-    setJoinedWaitlist(current => {
-      const next = new Set(current);
-      if (joined) next.delete(eventId);
-      else next.add(eventId);
-      return next;
-    });
-    const response = await fetch(TICK3T_API_URL + '/events/' + encodeURIComponent(eventId));
-    if (response.ok) {
-      const event = await response.json() as { waitlistCount: number };
-      setWaitlistCounts(current => ({ ...current, [eventId]: event.waitlistCount }));
+    try {
+      await waits.change(() => authenticatedRequest(path, joined ? undefined : {}, joined ? 'DELETE' : 'POST'));
+    } finally {
+      setWaitlistCounts(current => ({ ...current, [eventId]: undefined }));
+      // A count refresh failure must not report an acknowledged join as failed.
+      void fetch(TICK3T_API_URL + '/events/' + encodeURIComponent(eventId))
+        .then(response => response.ok ? response.json() : null)
+        .then(event => {
+          if (Number.isSafeInteger(event?.waitlistCount)) {
+            setWaitlistCounts(current => ({ ...current, [eventId]: event.waitlistCount }));
+          }
+        }).catch(() => {});
     }
-  }, [joinedWaitlist]);
+  };
 
-  const toggleWatchlist = useCallback(async (eventId: string) => {
-    const saved = watchlist.has(eventId);
-    await authenticatedRequest('/users/me/saved-events/' + encodeURIComponent(eventId), undefined, saved ? 'DELETE' : 'PUT');
-    setWatchlist(current => {
-      const next = new Set(current);
-      if (saved) next.delete(eventId);
-      else next.add(eventId);
-      return next;
-    });
-  }, [watchlist]);
+  const toggleWatchlist = async (eventId: string) => {
+    if (!identity) return Alert.alert('Sign in to save events');
+    const method = watchlist.has(eventId) ? 'DELETE' : 'PUT';
+    await saved.change(() => authenticatedRequest('/users/me/saved-events/' + encodeURIComponent(eventId), undefined, method));
+  };
 
   const getWaitlistCount = useCallback((eventId: string) => (
-    waitlistCounts[eventId] ?? events.find(event => event.id === eventId)?.waitlistCount
+    Object.prototype.hasOwnProperty.call(waitlistCounts, eventId) ? waitlistCounts[eventId] : events.find(event => event.id === eventId)?.waitlistCount
   ), [events, waitlistCounts]);
 
   const setNotifPrefs = useCallback((prefs: Partial<NotifPrefs>) => {
@@ -450,11 +442,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     }
   }, [balance, refreshBalance]);
 
-  const toggleFollowOrganizer = useCallback(async (organizerId: string) => {
-    const following = organizers.some(organizer => organizer.id === organizerId);
-    await authenticatedRequest('/users/me/following/' + encodeURIComponent(organizerId), undefined, following ? 'DELETE' : 'PUT');
-    setOrganizers(await authenticatedGet<Organizer[]>('/users/me/following'));
-  }, [organizers]);
+  const toggleFollowOrganizer = async (organizerId: string) => {
+    const method = followedOrganizers.has(organizerId) ? 'DELETE' : 'PUT';
+    await follows.change(() => authenticatedRequest('/users/me/following/' + encodeURIComponent(organizerId), undefined, method));
+  };
 
   const updateUser = useCallback(async (updates: Partial<User>) => {
     const displayName = updates.name?.trim() ?? '';
@@ -488,6 +479,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     <AppContext.Provider value={{
       discoveryStatus, retryDiscovery: () => setDiscoveryRevision(n => n + 1),
       events, tickets, user, marketplace, marketplaceStatus, listedTicketIds, followedOrganizers, organizers,
+      followState: follows.state, savedState: saved.state, waitlistState: waits.state,
       profileStatus, reloadProfile, socialBusy, connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,

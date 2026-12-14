@@ -1,5 +1,5 @@
 import { useResaleRefresh } from '@/context/useResaleRefresh';
-import { availableListings, listingDeadline, verifiedSellerCount } from '@/context/marketplaceData';
+import { suggestedOffer, validOffer, availableListings, listingDeadline, verifiedSellerCount } from '@/context/marketplaceData';
 import { categoryLabels } from '@/context/eventCategories';
 import { useQuery } from '@tanstack/react-query';
 import { openBrowserAsync } from 'expo-web-browser';
@@ -302,7 +302,7 @@ export default function MarketplaceScreen() {
   const handleOffer = (listing: MarketplaceListing) => {
     requireAuth(() => {
       setOfferItem(listing);
-      setOfferAmount(String(Math.round(listing.resalePrice * 0.9)));
+      setOfferAmount(suggestedOffer(listing.resalePrice, 90));
       setOfferNote('');
       setOfferSent(false);
     });
@@ -310,8 +310,8 @@ export default function MarketplaceScreen() {
 
   const submitOffer = async () => {
     const amount = Number(offerAmount);
-    if (!amount || amount <= 0) {
-      Alert.alert('Invalid amount', 'Please enter a valid offer amount.');
+    if (!validOffer(offerAmount)) {
+      Alert.alert('Invalid amount', 'Enter a positive USD amount with up to two decimal places.');
       return;
     }
     if (!offerItem) return;
@@ -970,7 +970,7 @@ export default function MarketplaceScreen() {
                     style={[styles.offerInput, { color: C.text }]}
                     placeholder="0"
                     placeholderTextColor={C.textMuted}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     value={offerAmount}
                     onChangeText={setOfferAmount}
                     autoFocus
@@ -979,7 +979,7 @@ export default function MarketplaceScreen() {
 
                 {offerItem && (
                   <Text style={[styles.offerHint, { color: C.textMuted }]}>
-                    Suggested: ${Math.round(offerItem.resalePrice * 0.85)}–${Math.round(offerItem.resalePrice * 0.95)}
+                    Suggested: ${suggestedOffer(offerItem.resalePrice, 85)}–${suggestedOffer(offerItem.resalePrice, 95)}
                   </Text>
                 )}
 

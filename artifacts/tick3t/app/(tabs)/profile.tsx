@@ -99,7 +99,7 @@ function formatSocialHandle(handle: string): string {
 export default function ProfileScreen() {
   const { colors: C, isDark, toggleTheme } = useTheme();
   const { user: authUser, signOut, isAuthenticated } = useAuth();
-  const { events, tickets, updateUser, updateBanner, user, marketplace, listedTicketIds, followedOrganizers, organizers, toggleFollowOrganizer, profileStatus, reloadProfile, socialBusy, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
+  const { events, tickets, updateUser, updateBanner, user, marketplace, listedTicketIds, followState, followedOrganizers, organizers, toggleFollowOrganizer, profileStatus, reloadProfile, socialBusy, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
   const router = useRouter();
   const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>(TICK3T_API_URL + '/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
 
@@ -328,6 +328,11 @@ export default function ProfileScreen() {
         </View>
 
         {/* Following — Instagram/X stories row */}
+        {followState.status !== 'ready' && (
+          <Pressable disabled={followState.status === 'loading'} onPress={followState.retry} style={{ padding: 16 }}>
+            <Text style={{ color: C.text }}>{followState.status === 'error' ? 'Could not load followed organizers. Tap to retry.' : 'Loading followed organizers…'}</Text>
+          </Pressable>
+        )}
         {followedOrganizers.size > 0 && (
           <View style={styles.followingSection}>
             <View style={styles.followingHeader}>
@@ -441,11 +446,12 @@ export default function ProfileScreen() {
                     style={[styles.orgSheetFollowBtn, isFollowing
                       ? { backgroundColor: '#22c55e15', borderColor: '#22c55e55' }
                       : { backgroundColor: color + '18', borderColor: color + '66' }]}
-                    onPress={() => void toggleFollowOrganizer(activeOrgSheet).catch(() => Alert.alert("Could not update follow"))}
+                    disabled={followState.status === 'loading'}
+                    onPress={() => followState.status === 'error' ? followState.retry() : void toggleFollowOrganizer(activeOrgSheet).catch(() => Alert.alert("Could not update follow"))}
                   >
                     <Ionicons name={isFollowing ? 'checkmark' : 'add'} size={14} color={isFollowing ? '#22c55e' : color} />
                     <Text style={[styles.orgSheetFollowText, { color: isFollowing ? '#22c55e' : color }]}>
-                      {isFollowing ? 'Following' : 'Follow'}
+                      {followState.status === 'error' ? 'Retry' : followState.status === 'loading' ? 'Checking…' : isFollowing ? 'Following' : 'Follow'}
                     </Text>
                   </Pressable>
                 </View>

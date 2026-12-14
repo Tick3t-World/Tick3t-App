@@ -33,3 +33,12 @@ export function listingDeadline(row: ListingWindow) {
 export function availableListings<T extends ListingWindow>(rows: T[], now: number) {
   return rows.filter(row => listingDeadline(row) > now);
 }
+
+export function suggestedOffer(price: number, percentage: 85 | 90 | 95) {
+  const cents = Math.round(price * 100);
+  return (Math.max(1, Math.round(cents * percentage / 100)) / 100).toFixed(2);
+}
+
+export function validOffer(value: string) {
+  return /^\d+(?:\.\d{1,2})?$/.test(value.trim()) && Number(value) >= 0.01 && Number(value) <= 99999999.99;
+}

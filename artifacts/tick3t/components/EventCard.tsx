@@ -33,9 +33,9 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   }, [heartScale]);
 
   // Following & social proof
-  const { followedOrganizers, getWaitlistCount, watchlist, toggleWatchlist } = useApp();
+  const { followedOrganizers, getWaitlistCount, savedState, watchlist, toggleWatchlist } = useApp();
   const isSaved = watchlist.has(event.id);
-  const waitlistCount = getWaitlistCount(event.id) ?? event.waitlistCount ?? 0;
+  const waitlistCount = getWaitlistCount(event.id) ?? 0;
   const isFollowing = followedOrganizers.has(event.organizerId ?? "");
 
   // ── FEATURED ──────────────────────────────────────────────────────────────
@@ -47,11 +47,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.featuredHeart}
-          onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
+          disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={8}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-            <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={22} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+            <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={22} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
           </Animated.View>
         </Pressable>
         <View style={styles.featuredContent}>
@@ -117,11 +117,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           {/* Heart save button */}
           <Pressable
             style={styles.gridHeart}
-            onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
+            disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
             hitSlop={6}
           >
             <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-              <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={16} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+              <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={16} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
             </Animated.View>
           </Pressable>
           {soldOut && (
@@ -174,11 +174,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.listHeart}
-          onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
+          disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={6}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-            <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={20} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+            <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={20} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
           </Animated.View>
         </Pressable>
       </View>

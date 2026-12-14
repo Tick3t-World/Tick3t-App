@@ -21,7 +21,7 @@ export default function EventDetailScreen() {
   const { isAuthenticated } = useAuth();
   const {
     purchaseTicket, followedOrganizers, toggleFollowOrganizer,
-    toggleWaitlist, toggleWatchlist, joinedWaitlist, watchlist,
+    followState, savedState, waitlistState, toggleWaitlist, toggleWatchlist, joinedWaitlist, watchlist,
     getWaitlistCount,
   } = useApp();
   const [detail, setDetail] = useState<Event | null>(null);
@@ -75,7 +75,7 @@ export default function EventDetailScreen() {
   const almostGone = event.available > 0 && event.total > 0 && event.available * 10 <= event.total * 3;
   const inWaitlist = joinedWaitlist.has(event.id);
   const isWatched = watchlist.has(event.id);
-  const waitlistCount = getWaitlistCount(event.id) ?? event.waitlistCount ?? 0;
+  const waitlistCount = getWaitlistCount(event.id);
 
   const handleWaitlist = () => {
     if (!isAuthenticated) {
@@ -85,6 +85,7 @@ export default function EventDetailScreen() {
       ]);
       return;
     }
+    if (waitlistState.status !== 'ready') return waitlistState.retry();
     void toggleWaitlist(event.id).catch(error => Alert.alert("Waitlist", error instanceof Error ? error.message : "Could not update waitlist"));
   };
 
@@ -133,9 +134,9 @@ export default function EventDetailScreen() {
           <Pressable style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backText}>← Back</Text>
           </Pressable>
-          <Pressable style={styles.heartBtn} onPress={() => { pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}>
+          <Pressable style={styles.heartBtn} disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isWatched ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}>
             <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-              <Ionicons name={isWatched ? 'heart' : 'heart-outline'} size={22} color={isWatched ? '#F87171' : '#fff'} />
+              <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isWatched ? 'heart' : 'heart-outline'} size={22} color={isWatched ? '#F87171' : '#fff'} />
             </Animated.View>
           </Pressable>
           <View style={styles.heroContent}>
@@ -174,6 +175,7 @@ export default function EventDetailScreen() {
               );
               return;
             }
+            if (followState.status !== 'ready') return followState.retry();
             if (event.organizerId) void toggleFollowOrganizer(event.organizerId).catch(() => Alert.alert("Could not update follow"));
           };
 
@@ -208,7 +210,7 @@ export default function EventDetailScreen() {
                     color={isFollowing ? '#22c55e' : color}
                   />
                   <Text style={[styles.followBtnText, { color: isFollowing ? '#22c55e' : color }]}>
-                    {isFollowing ? 'Following' : 'Follow'}
+                    {followState.status === 'loading' ? 'Checking…' : followState.status === 'error' ? 'Retry status' : isFollowing ? 'Following' : 'Follow'}
                   </Text>
                 </Pressable>
               </View>
@@ -285,7 +287,7 @@ export default function EventDetailScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.waitlistTitle, { color: C.text }]}>This event is sold out</Text>
                       <Text style={[styles.waitlistMeta, { color: '#F87171' }]}>
-                        {waitlistCount.toLocaleString()} people are waiting
+                        {waitlistCount != null && waitlistCount.toLocaleString() + ' people are waiting'}
                       </Text>
                     </View>
                   </View>
@@ -296,7 +298,7 @@ export default function EventDetailScreen() {
                     style={[styles.waitlistBtn, inWaitlist
                       ? { backgroundColor: '#22c55e15', borderColor: '#22c55e55', borderWidth: 1 }
                       : { backgroundColor: '#EF4444' }]}
-                    onPress={handleWaitlist}
+                    disabled={waitlistState.status === 'loading'} onPress={handleWaitlist}
                   >
                     <Ionicons
                       name={inWaitlist ? 'checkmark-circle' : 'notifications-outline'}
@@ -304,7 +306,7 @@ export default function EventDetailScreen() {
                       color={inWaitlist ? '#22c55e' : '#fff'}
                     />
                     <Text style={[styles.waitlistBtnText, inWaitlist && { color: '#22c55e' }]}>
-                      {inWaitlist ? "You're on the waitlist ✓" : `Join ${waitlistCount.toLocaleString()} on the waitlist`}
+                      {waitlistState.status === 'loading' ? 'Checking waitlist…' : waitlistState.status === 'error' ? 'Retry waitlist' : inWaitlist ? "You're on the waitlist ✓" : 'Join the waitlist'}
                     </Text>
                   </Pressable>
                 </View>
