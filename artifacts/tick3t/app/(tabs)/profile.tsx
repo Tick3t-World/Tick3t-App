@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import SupportConversation from '@/components/SupportConversation';
 import { TICK3T_API_URL } from '@/constants/api';
 import React, { useState, useRef, useEffect } from 'react';
@@ -98,7 +99,7 @@ function formatSocialHandle(handle: string): string {
 export default function ProfileScreen() {
   const { colors: C, isDark, toggleTheme } = useTheme();
   const { user: authUser, signOut, isAuthenticated } = useAuth();
-  const { events, tickets, updateUser, updateBanner, user, marketplace, listedTicketIds, followedOrganizers, organizers, toggleFollowOrganizer, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
+  const { events, tickets, updateUser, updateBanner, user, marketplace, listedTicketIds, followedOrganizers, organizers, toggleFollowOrganizer, profileStatus, reloadProfile, socialBusy, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
   const router = useRouter();
   const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>(TICK3T_API_URL + '/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
 
@@ -192,7 +193,7 @@ export default function ProfileScreen() {
     },
     {
       icon: 'notifications-outline' as const, label: 'Notifications',
-      value: Object.values(notifPrefs).filter(Boolean).length + ' active',
+      value: profileStatus === 'ready' ? Object.values(notifPrefs).filter(Boolean).length + ' active' : profileStatus === 'loading' ? 'Loading…' : 'Unavailable',
       onPress: () => setNotifModal(true),
     },
     {
@@ -214,13 +215,14 @@ export default function ProfileScreen() {
           <View style={styles.headerRight}>
             <Pressable
               style={[styles.cogBtn, { borderColor: C.border, backgroundColor: C.card }]}
-              onPress={() => setSettingsModal(true)}
+              onPress={() => { reloadProfile(); setSettingsModal(true); }}
             >
               <Ionicons name="settings-outline" size={18} color={C.textSecondary} />
             </Pressable>
             <Pressable
               style={[styles.editBtn, { borderColor: C.border }]}
-              onPress={() => editing ? handleSave() : setEditing(true)}
+              disabled={profileStatus !== 'ready'}
+              onPress={() => { if (editing) handleSave(); else { setName(displayName); setEditing(true); } }}
             >
               <Text style={[styles.editBtnText, { color: editing ? C.primary : C.textSecondary }]}>
                 {editing ? 'Save' : 'Edit'}
@@ -304,10 +306,10 @@ export default function ProfileScreen() {
                     : <Text style={[styles.userEmail, { color: C.textSecondary }]}>{displayEmail}</Text>
                   }
                   <View style={styles.roleBadgeRow}>
-                    <View style={[styles.roleBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '44' }]}>
+                    {profileStatus === 'ready' && user && <View style={[styles.roleBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '44' }]}>
                       <Ionicons name="ticket-outline" size={11} color={C.primary} />
-                      <Text style={[styles.roleBadgeText, { color: C.primary }]}>Attendee</Text>
-                    </View>
+                      <Text style={[styles.roleBadgeText, { color: C.primary }]}>{user.role === 'organizer' ? 'Organizer' : user.role === 'admin' ? 'Admin' : 'Attendee'}</Text>
+                    </View>}
                     {brand && (
                       <View style={[styles.roleBadge, { backgroundColor: brand.color + '22', borderColor: brand.color + '44' }]}>
                         {brand.ionicon
@@ -317,10 +319,6 @@ export default function ProfileScreen() {
                         <Text style={[styles.roleBadgeText, { color: brand.color }]}>{brand.label}</Text>
                       </View>
                     )}
-                    <View style={[styles.roleBadge, { backgroundColor: '#6366F122', borderColor: '#6366F144' }]}>
-                      <Ionicons name="cube-outline" size={11} color="#818CF8" />
-                      <Text style={[styles.roleBadgeText, { color: '#818CF8' }]}>NFT Member</Text>
-                    </View>
                   </View>
                 </View>
               )}
@@ -371,6 +369,7 @@ export default function ProfileScreen() {
             <Text style={[styles.sheetDesc, { color: C.textMuted }]}>
               Save your public handle to your Tick3t profile.
             </Text>
+            {profileStatus === 'error' && <Pressable onPress={reloadProfile}><Text style={{ color: C.text }}>Profile unavailable. Tap to retry.</Text></Pressable>}
             <View style={styles.formField}>
               <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Your handle</Text>
               <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
@@ -387,16 +386,22 @@ export default function ProfileScreen() {
               </View>
             </View>
             <Pressable
+              disabled={socialBusy || profileStatus !== 'ready' || !socialHandle.trim()}
               style={[styles.sheetBtn, { backgroundColor: C.primary, opacity: socialHandle.trim() ? 1 : 0.45 }]}
               onPress={() => {
                 if (!socialHandle.trim()) return;
-                void connectSocial(socialModal!, formatSocialHandle(socialHandle)).then(() => {
+                const handle = socialHandle.trim().replace(/^@/, '');
+                if (!(socialModal === 'instagram' ? /^[a-zA-Z0-9_.]{1,30}$/ : /^[a-zA-Z0-9_]{1,15}$/).test(handle)) {
+                  Alert.alert('Invalid handle', socialModal === 'instagram' ? 'Use up to 30 letters, numbers, periods or underscores.' : 'Use up to 15 letters, numbers or underscores.');
+                  return;
+                }
+                void connectSocial(socialModal!, handle).then(() => {
                   setSocialModal(null);
                   setSocialHandle('');
                 }).catch(() => Alert.alert('Could not save the social handle'));
               }}
             >
-              <Text style={styles.sheetBtnText}>Save handle</Text>
+              <Text style={styles.sheetBtnText}>{socialBusy ? 'Saving…' : 'Save handle'}</Text>
             </Pressable>
           </BottomSheet>
         )}
@@ -516,9 +521,13 @@ export default function ProfileScreen() {
                 <View style={[styles.socialCard, { backgroundColor: C.surface, borderColor: C.border, marginHorizontal: 0, marginTop: 14 }]}>
                   <View style={styles.socialCardHeader}>
                     <Text style={[styles.socialCardTitle, { color: C.text }]}>Social handles</Text>
-                    <Text style={[styles.socialCardSubtitle, { color: C.textMuted }]}>Primary platform sets your profile look</Text>
+                    <Text style={[styles.socialCardSubtitle, { color: C.textMuted }]}>The primary handle appears on your profile. Handles are unverified.</Text>
                   </View>
-                  {([
+                  {profileStatus !== 'ready' ? (
+                    <Pressable disabled={profileStatus === 'loading'} onPress={reloadProfile}>
+                      <Text style={{ color: C.text }}>{profileStatus === 'loading' ? 'Loading profile…' : 'Profile unavailable. Tap to retry.'}</Text>
+                    </Pressable>
+                  ) : ([
                     { platform: 'instagram', icon: '📸', label: 'Instagram', color: '#E1306C' },
                     { platform: 'twitter', icon: '𝕏', label: 'X (Twitter)', color: '#1DA1F2' },
                   ] as const).map((s, i) => {
@@ -545,7 +554,7 @@ export default function ProfileScreen() {
                         <View style={{ gap: 6 }}>
                           {connected && (
                             <Pressable
-                              onPress={() => setPrimarySocial(isPrimary ? null : s.platform)}
+                              disabled={socialBusy} onPress={() => setPrimarySocial(isPrimary ? null : s.platform)}
                               style={[styles.primaryBtn, isPrimary
                                 ? { backgroundColor: s.color + '22', borderColor: s.color + '55' }
                                 : { backgroundColor: C.card, borderColor: C.border }]}
@@ -555,18 +564,17 @@ export default function ProfileScreen() {
                               </Text>
                             </Pressable>
                           )}
-                          {connected ? (
-                            <Pressable onPress={() => disconnectSocial(s.platform)} style={styles.socialDisconnect}>
+                          {connected && (
+                            <Pressable disabled={socialBusy} onPress={() => disconnectSocial(s.platform)} style={styles.socialDisconnect}>
                               <Text style={styles.socialDisconnectText}>Remove</Text>
                             </Pressable>
-                          ) : (
-                            <Pressable
-                              onPress={() => { setSocialModal(s.platform); setSocialHandle(''); setSettingsModal(false); }}
+                          )}
+                            <Pressable disabled={socialBusy}
+                              onPress={() => { setSocialModal(s.platform); setSocialHandle(connectedSocials[s.platform] ?? ''); setSettingsModal(false); }}
                               style={[styles.socialConnect, { backgroundColor: s.color + '18', borderColor: s.color + '44' }]}
                             >
-                              <Text style={[styles.socialConnectText, { color: s.color }]}>Add</Text>
+                              <Text style={[styles.socialConnectText, { color: s.color }]}>{connected ? 'Edit' : 'Add'}</Text>
                             </Pressable>
-                          )}
                         </View>
                       </View>
                     );
@@ -621,8 +629,8 @@ export default function ProfileScreen() {
                 </Pressable>
                 {/* Footer */}
                 <View style={[styles.footer, { paddingTop: 16 }]}>
-                  <Text style={[styles.footerText, { color: C.textMuted }]}>Tick3t · Own Your Access</Text>
-                  <Text style={[styles.footerText, { color: C.textMuted }]}>v1.0.0 · NFT powered by TON · Payments by Paynow</Text>
+                  <Text style={[styles.footerText, { color: C.textMuted }]}>Tick3t · Life happens live</Text>
+                  {Constants.expoConfig?.version && <Text style={[styles.footerText, { color: C.textMuted }]}>v{Constants.expoConfig.version}</Text>}
                 </View>
                 <View style={{ height: 20 }} />
               </ScrollView>
@@ -633,7 +641,9 @@ export default function ProfileScreen() {
 
       {/* ── Notifications Modal ──────────────────────────────────── */}
       <BottomSheet visible={notifModal} onClose={() => setNotifModal(false)} title="Notifications">
-        {([
+        {profileStatus !== 'ready' ? <Pressable disabled={profileStatus === 'loading'} onPress={reloadProfile}>
+          <Text style={{ color: C.text }}>{profileStatus === 'loading' ? 'Loading preferences…' : 'Preferences unavailable. Tap to retry.'}</Text>
+        </Pressable> : ([
           { label: 'Upcoming events', desc: 'Reminders before your events', key: 'events' as const },
           { label: 'Resale activity', desc: 'When your listings get offers or sell', key: 'resale' as const },
           { label: 'Ticket transfers', desc: 'When tickets are sent or received', key: 'transfers' as const },

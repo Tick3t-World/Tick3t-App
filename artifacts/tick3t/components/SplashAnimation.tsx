@@ -210,12 +210,12 @@ export default function SplashAnimation({ onFinish }: SplashAnimationProps) {
           },
         ]}
       >
-        Own Your Access
+        Life happens live
       </Animated.Text>
 
       {/* Bottom powered-by */}
       <Animated.Text style={[styles.poweredBy, { opacity: poweredOpacity }]}>
-        Powered by TON · Secured by Paynow
+        Tick3t
       </Animated.Text>
     </Animated.View>
   );

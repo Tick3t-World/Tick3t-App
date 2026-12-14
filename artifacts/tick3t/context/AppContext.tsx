@@ -29,6 +29,7 @@ export type MarketplaceListing = {
   tierName: string;
   originalPrice: number;
   resalePrice: number;
+  resaleEstimate?: { platformFeeAmount: number; recipientAmount: number } | null;
   currency?: string;
   sandboxResaleEligible?: boolean;
   seller: string;
@@ -66,6 +67,9 @@ interface AppContextValue {
   listedTicketIds: Set<string>;
   followedOrganizers: Set<string>;
   organizers: Organizer[];
+  profileStatus: 'loading' | 'ready' | 'error';
+  reloadProfile: () => void;
+  socialBusy: boolean;
   connectedSocials: Record<string, string>;
   primarySocial: string | null;
   setPrimarySocial: (platform: string | null) => void;
@@ -167,6 +171,13 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const listedTicketIds = snapshot?.ids ?? new Set<string>();
   const [organizers, setOrganizers] = useState<Organizer[]>([]);
   const followedOrganizers = new Set(organizers.map(organizer => organizer.id));
+  const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [profileAttempt, retryProfile] = useState(0);
+  const socialLock = React.useRef(false);
+  const [socialBusy, setSocialBusy] = useState(false);
+  const reloadProfile = useCallback(() => {
+    if (!socialLock.current) retryProfile(n => n + 1);
+  }, []);
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
   const [primarySocial, setPrimarySocialState] = useState<string | null>(null);
   const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
@@ -239,22 +250,31 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     authenticatedGet<{ eventId: string }[]>('/events/waitlist')
       .then(entries => { if (active) setJoinedWaitlist(new Set(entries.map(entry => entry.eventId))); })
       .catch(() => {});
+    return () => { active = false; };
+  }, [identity?.id, refreshVault]);
+
+  useEffect(() => {
+    if (!identity) return;
+    let active = true;
+    setProfileStatus('loading');
     authenticatedGet<{ profile?: {
       displayName?: string; bannerUrl?: string; notificationPreferences?: Partial<NotifPrefs>;
       socialHandles?: Record<string, string>; primarySocial?: string;
     }; emailVerifiedAt?: string; role?: { role: string } }>('/users/me')
       .then(account => {
         if (!active) return;
-        setConnectedSocials(account.profile?.socialHandles ?? {});
+        if (!account.profile?.socialHandles) throw new Error('Profile unavailable');
+        setProfileStatus('ready');
+        setConnectedSocials(account.profile.socialHandles);
         setPrimarySocialState(account.profile?.primarySocial ?? null);
         setNotifPrefsState({ ...DEFAULT_NOTIF_PREFS, ...account.profile?.notificationPreferences });
         setUser(current => ({
           ...current, name: account.profile?.displayName || current.name, bannerImage: account.profile?.bannerUrl,
-          isVerified: !!account.emailVerifiedAt, role: account.role?.role === 'organizer' ? 'organizer' : 'user',
+          isVerified: !!account.emailVerifiedAt, role: account.role?.role === 'organizer' || account.role?.role === 'admin' ? account.role.role : 'user',
         }));
-      }).catch(() => {});
+      }).catch(() => { if (active) setProfileStatus('error'); });
     return () => { active = false; };
-  }, [identity?.id, refreshVault]);
+  }, [identity?.id, profileAttempt]);
 
   useEffect(() => {
     if (!identity) return;
@@ -345,27 +365,36 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   const getOrganizerEvents = useCallback((organizerId: string) =>
     events.filter(e => e.organizerId === organizerId), [events]);
 
-  const connectSocial = useCallback(async (platform: string, handle: string) => {
-    const next = { ...connectedSocials, [platform]: handle.replace(/^@/, '') };
-    await authenticatedRequest('/users/me', { socialHandles: next }, 'PATCH');
-    setConnectedSocials(next);
-  }, [connectedSocials]);
+  const saveSocial = useCallback(async (input: { socialChange: { platform: string; handle: string | null } } | { primarySocial: string | null }) => {
+    if (socialLock.current || profileStatus !== 'ready') throw new Error('Profile unavailable');
+    socialLock.current = true;
+    setSocialBusy(true);
+    try {
+      const saved = await authenticatedRequest<{ socialHandles: Record<string, string>; primarySocial: string | null }>(
+        '/users/me', input, 'PATCH',
+      );
+      if (!saved.socialHandles) throw new Error('Profile unavailable');
+      setConnectedSocials(saved.socialHandles);
+      setPrimarySocialState(saved.primarySocial);
+    } catch (error) {
+      retryProfile(n => n + 1);
+      throw error;
+    } finally {
+      socialLock.current = false;
+      setSocialBusy(false);
+    }
+  }, [profileStatus]);
 
+  const connectSocial = useCallback((platform: string, handle: string) =>
+    saveSocial({ socialChange: { platform, handle: handle.trim().replace(/^@/, '') } }), [saveSocial]);
   const disconnectSocial = useCallback((platform: string) => {
-    const next = { ...connectedSocials };
-    delete next[platform];
-    const primary = primarySocial === platform ? null : primarySocial;
-    void authenticatedRequest('/users/me', { socialHandles: next, primarySocial: primary }, 'PATCH').then(() => {
-      setConnectedSocials(next);
-      setPrimarySocialState(primary);
-    }).catch(() => Alert.alert('Could not remove the social handle'));
-  }, [connectedSocials, primarySocial]);
-
+    void saveSocial({ socialChange: { platform, handle: null } })
+      .catch(() => Alert.alert('Could not confirm removal of the social handle'));
+  }, [saveSocial]);
   const setPrimarySocial = useCallback((platform: string | null) => {
-    void authenticatedRequest('/users/me', { primarySocial: platform }, 'PATCH')
-      .then(() => setPrimarySocialState(platform))
-      .catch(() => Alert.alert('Could not update the primary social handle'));
-  }, []);
+    void saveSocial({ primarySocial: platform })
+      .catch(() => Alert.alert('Could not confirm the primary social handle'));
+  }, [saveSocial]);
 
   const toggleWaitlist = useCallback(async (eventId: string) => {
     const joined = joinedWaitlist.has(eventId);
@@ -428,9 +457,10 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
   }, [organizers]);
 
   const updateUser = useCallback(async (updates: Partial<User>) => {
-    if (!updates.name) return;
-    await authenticatedRequest('/users/me', { displayName: updates.name }, 'PATCH');
-    setUser(current => ({ ...current, name: updates.name! }));
+    const displayName = updates.name?.trim() ?? '';
+    if (displayName.length < 2 || displayName.length > 80) throw new Error('Use 2 to 80 characters.');
+    const saved = await authenticatedRequest<{ displayName: string }>('/users/me', { displayName }, 'PATCH');
+    setUser(current => ({ ...current, name: saved.displayName }));
   }, []);
 
   const updateBanner = useCallback(async (file: { uri: string; mimeType?: string; fileName?: string | null } | null) => {
@@ -458,7 +488,7 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     <AppContext.Provider value={{
       discoveryStatus, retryDiscovery: () => setDiscoveryRevision(n => n + 1),
       events, tickets, user, marketplace, marketplaceStatus, listedTicketIds, followedOrganizers, organizers,
-      connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
+      profileStatus, reloadProfile, socialBusy, connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
       connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
       getWaitlistCount,
       refreshVault, vaultFailed, purchaseTicket, refreshMarketplace, syncMarketplace, getTicketById, getEventById, getOrganizerEvents,

@@ -815,7 +815,7 @@ export default function MarketplaceScreen() {
                 <Text style={[styles.successDesc, { color: C.textMuted }]}>
                   Your ticket for{' '}
                   <Text style={{ color: C.text, fontWeight: '700' }}>{buyTarget?.eventTitle}</Text>
-                  {' '}is secured in your Vault as an NFT.
+                  {' '}is in your Vault.
                 </Text>
                 <Pressable
                   style={[styles.shareBtn, { backgroundColor: '#22c55e' }]}

@@ -17,7 +17,7 @@ import { MarketplaceListing, useApp } from '@/context/AppContext';
 import { PurchasedTicket } from '@/types';
 import ListForResaleModal from '@/components/ListForResaleModal';
 import AuthPrompt from '@/components/AuthPrompt';
-import { calculateResaleProceeds } from '@/context/vaultUtils';
+import { resaleEstimate } from '@/context/vaultUtils';
 
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
 type VaultCategoryFilter = 'all' | 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
@@ -534,7 +534,7 @@ function AssetDetailModal({
               </View>
               {item.isNFT && (
                 <View style={[styles.assetStatusBadge, { backgroundColor: '#6366F120' }]}>
-                  <Text style={[styles.assetStatusText, { color: '#818CF8' }]}>⬡ Verified NFT</Text>
+                  <Text style={[styles.assetStatusText, { color: '#818CF8' }]}>⬡ NFT</Text>
                 </View>
               )}
               {isExpiringSoon(item) && (
@@ -772,7 +772,7 @@ function ResaleListingCard({
   onCancel: (listingId: string) => void;
 }) {
   const { colors: C } = useTheme();
-  const netProceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
+  const estimate = resaleEstimate(listing);
 
   return (
     <View style={[styles.resaleListingCard, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -787,12 +787,12 @@ function ResaleListingCard({
           </View>
           <View style={styles.resalePriceBlock}>
             <Text style={[styles.resaleListingPrice, { color: '#F59E0B' }]}>${listing.resalePrice}</Text>
-            <Text style={[styles.resaleOriginalPrice, { color: C.textMuted }]}>Paid ${listing.originalPrice}</Text>
+            <Text style={[styles.resaleOriginalPrice, { color: C.textMuted }]}>Tier price ${listing.originalPrice}</Text>
           </View>
         </View>
         <View style={[styles.resaleNetRow, { borderTopColor: C.border }]}>
-          <Text style={[styles.resaleNetLabel, { color: C.textMuted }]}>Estimated after 5% fee</Text>
-          <Text style={[styles.resaleNetValue, { color: '#22C55E' }]}>${netProceeds.toFixed(2)} net</Text>
+          <Text style={[styles.resaleNetLabel, { color: C.textMuted }]}>{estimate ? `Estimated after $${estimate.platformFeeAmount.toFixed(2)} fee` : 'Estimate unavailable'}</Text>
+          {estimate && <Text style={[styles.resaleNetValue, { color: '#22C55E' }]}>${estimate.recipientAmount.toFixed(2)} net</Text>}
         </View>
         <View style={styles.resaleListingBottom}>
           <View style={[styles.listedStatus, { backgroundColor: '#F59E0B18' }]}>
@@ -928,7 +928,7 @@ export default function VaultScreen() {
           icon="wallet-outline"
           perks={[
             'View all your upcoming & past tickets',
-            'Access your NFT ticket QR codes for entry',
+            'Access your ticket QR codes for entry',
             'List tickets for resale in the Marketplace',
             'Transfer tickets to friends instantly',
           ]}
@@ -958,14 +958,9 @@ export default function VaultScreen() {
   };
 
   const handleConfirmListing = async (ticket: PurchasedTicket, price: number) => {
-    try {
-      await addMarketplaceListing(ticket, price);
-      setModalTicket(null);
-      showSuccess(`Listed for $${price}! Your item is now live in the Marketplace.`);
-    } catch (err) {
-      setModalTicket(null);
-      showSuccess(err instanceof Error ? err.message : 'This item could not be listed.');
-    }
+    await addMarketplaceListing(ticket, price);
+    setModalTicket(null);
+    showSuccess(`Listed for $${price.toFixed(2)}. Your ticket is now on the Marketplace.`);
   };
 
   const handleCancelListing = async (listingId: string) => {
@@ -973,7 +968,7 @@ export default function VaultScreen() {
       await cancelListing(listingId);
       showSuccess('Listing cancelled. Ticket returned to your Vault.');
     } catch (error) {
-      showSuccess(error instanceof Error ? error.message : 'Could not cancel this listing.');
+      Alert.alert('Cancellation unconfirmed', error instanceof Error ? error.message : 'Refresh your Vault to check this listing.');
     }
   };
 
@@ -1009,7 +1004,7 @@ export default function VaultScreen() {
       <View style={styles.header}>
         <View>
           <Text style={[styles.title, { color: C.text }]}>My Vault</Text>
-          <Text style={[styles.subtitle, { color: C.textSecondary }]}>Your tickets & NFT keys</Text>
+          <Text style={[styles.subtitle, { color: C.textSecondary }]}>Your tickets and gifts</Text>
         </View>
         <View style={[styles.countBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
           <Ionicons name="wallet-outline" size={13} color={C.primary} />
@@ -1370,7 +1365,7 @@ export default function VaultScreen() {
         </ScrollView>
       )}
 
-      <ListForResaleModal
+      <ListForResaleModal key={modalTicket?.id ?? "closed"}
         visible={modalTicket !== null}
         ticket={modalTicket}
         onClose={() => setModalTicket(null)}

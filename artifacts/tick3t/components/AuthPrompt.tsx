@@ -72,7 +72,7 @@ export default function AuthPrompt({ screen, description, icon, perks = [] }: Au
       </Pressable>
 
       <Text style={[styles.note, { color: C.textMuted }]}>
-        NFT-backed tickets · Secure payments via Paynow
+        Access your tickets and gifts in the Vault
       </Text>
     </LinearGradient>
   );

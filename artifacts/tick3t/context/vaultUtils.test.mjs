@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculateBalanceAfterWithdrawal,
-  calculateResaleProceeds,
+  resaleEstimate,
   canResellVaultCategory,
   normalizeVaultCategory,
-  prepareVaultHydration,
 } from './vaultUtils.ts';
 
 test('legacy Vault items default to concert tickets', () => {
@@ -21,24 +19,18 @@ test('only concert tickets and usernames can be resold', () => {
   assert.equal(canResellVaultCategory('membership'), false);
 });
 
-test('resale proceeds deduct the five percent platform fee', () => {
-  assert.equal(calculateResaleProceeds(100, 2), 190);
+const listing = { currency: 'USD', resalePrice: 12.50, resaleEstimate: { platformFeeAmount: 0.63, recipientAmount: 11.87 } };
+
+test('Vault uses the server split when the fee rounds up by half a cent', () => {
+  assert.deepEqual(resaleEstimate(listing), listing.resaleEstimate);
 });
 
-test('withdrawals reduce balance and reject invalid amounts', () => {
-  assert.equal(calculateBalanceAfterWithdrawal(420, 20), 400);
-  assert.throws(() => calculateBalanceAfterWithdrawal(100, 101), /exceeds/);
-  assert.throws(() => calculateBalanceAfterWithdrawal(100, 0), /valid/);
+test('Vault never invents a split when a fee or supported currency is missing', () => {
+  assert.equal(resaleEstimate({ ...listing, resaleEstimate: null }), null);
+  assert.equal(resaleEstimate({ ...listing, currency: 'EUR' }), null);
 });
 
-test('seed migration runs once and does not resurrect a removed item', () => {
-  const seeds = [{ id: 'ticket' }, { id: 'badge' }];
-  const firstHydration = prepareVaultHydration([{ id: 'ticket' }], seeds, false);
-  assert.deepEqual(firstHydration.items, seeds);
-  assert.equal(firstHydration.shouldPersist, true);
-
-  const afterRemoval = firstHydration.items.filter(item => item.id !== 'ticket');
-  const reload = prepareVaultHydration(afterRemoval, seeds, true);
-  assert.deepEqual(reload.items, [{ id: 'badge' }]);
-  assert.equal(reload.shouldPersist, false);
+test('Vault rejects stale and negative fee estimates', () => {
+  assert.equal(resaleEstimate({ ...listing, resalePrice: 20 }), null);
+  assert.equal(resaleEstimate({ ...listing, resaleEstimate: { platformFeeAmount: -1, recipientAmount: 13.50 } }), null);
 });
