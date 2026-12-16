@@ -54,7 +54,7 @@ export default function DiscoverScreen() {
     return () => clearInterval(id);
   }, [slide, featured.length]);
 
-  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.total > 0 && e.available * 10 <= e.total * 3), [events]);
+  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available * 10 <= (e.activeCapacity ?? e.total) * 3), [events]);
   const trending = useMemo(() => events.filter(e => e.available > 0 && e.attendees >= 800), [events]);
 
   // Apply all filters
@@ -69,6 +69,9 @@ export default function DiscoverScreen() {
     if (activeCategory && activeCategory !== 'All') pool = pool.filter(e => e.category === activeCategory);
     if (activeFilters.location) pool = pool.filter(e => e.location.toLowerCase().includes(activeFilters.location.toLowerCase()));
     if (activeFilters.categories.length) pool = pool.filter(e => activeFilters.categories.includes(e.category));
+    if (activeFilters.minPrice || activeFilters.maxPrice) {
+      pool = pool.filter(e => e.saleStatus !== 'scheduled' && e.saleStatus !== 'closed');
+    }
     if (activeFilters.minPrice) pool = pool.filter(e => e.price >= Number(activeFilters.minPrice));
     if (activeFilters.maxPrice) pool = pool.filter(e => e.price <= Number(activeFilters.maxPrice));
     // Date filter

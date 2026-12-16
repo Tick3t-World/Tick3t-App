@@ -22,6 +22,10 @@ export interface Event {
   attendees: number;
   category: EventCategory;
   available: number;
+  saleStatus?: 'open' | 'scheduled' | 'sold_out' | 'closed';
+  nextSaleAt?: string | null;
+  activeCapacity?: number;
+  resaleAvailable?: number;
   total: number;
   description: string;
   organizer: string;

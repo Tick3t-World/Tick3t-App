@@ -18,9 +18,13 @@ interface EventCardProps {
 export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   const router = useRouter();
   const { colors: C } = useTheme();
-  const soldOut = event.available === 0;
-  const availPct = getAvailabilityPercent(event.available, event.total);
-  const almostGone = event.available > 0 && event.total > 0 && event.available * 10 <= event.total * 3;
+  const paused = event.saleStatus === 'scheduled' || event.saleStatus === 'closed';
+  const soldOut = !paused && event.available === 0;
+  const availability = paused ? (event.saleStatus === 'scheduled' ? 'Sales scheduled' : 'Sales closed')
+    : soldOut ? 'Sold out' : null;
+  const capacity = event.activeCapacity ?? event.total;
+  const availPct = getAvailabilityPercent(event.available, capacity);
+  const almostGone = event.available > 0 && capacity > 0 && event.available * 10 <= capacity * 3;
   const trending = event.attendees > 1000;
 
   // Heart animation
@@ -64,7 +68,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
                 <Text style={styles.badgeText}>✓ Following</Text>
               </View>
             )}
-            {trending && !soldOut && (
+            {trending && !availability && (
               <View style={[styles.badge, { backgroundColor: 'rgba(249,115,22,0.9)' }]}>
                 <Text style={styles.badgeText}>🔥 Trending</Text>
               </View>
@@ -82,7 +86,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           <View style={styles.featuredFooter}>
             <Text style={styles.featuredAttendees}>{event.attendees.toLocaleString()} going</Text>
             <View style={[styles.priceChip, { backgroundColor: C.primary }]}>
-              <Text style={styles.priceChipText}>From ${event.price}</Text>
+              <Text style={styles.priceChipText}>{availability ?? `From $${event.price}`}</Text>
             </View>
           </View>
         </View>
@@ -103,7 +107,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
             <View style={[styles.smallBadge, { backgroundColor: 'rgba(5,12,24,0.75)' }]}>
               <Text style={styles.smallBadgeText}>{event.category}</Text>
             </View>
-            {trending && !soldOut && (
+            {trending && !availability && (
               <View style={[styles.smallBadge, { backgroundColor: 'rgba(249,115,22,0.85)' }]}>
                 <Text style={styles.smallBadgeText}>🔥</Text>
               </View>
@@ -150,10 +154,10 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
               {event.attendees >= 1000 ? `${(event.attendees / 1000).toFixed(1)}k` : event.attendees} going
             </Text>
             <Text style={[styles.gridPrice, { color: soldOut ? C.textMuted : C.primary }]}>
-              {soldOut ? 'Resale' : `$${event.price}`}
+              {availability ?? `$${event.price}`}
             </Text>
           </View>
-          {!soldOut && (
+          {!availability && (
             <View style={[styles.availBar, { backgroundColor: C.border }]}>
               <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#EF4444' : C.primary }]} />
             </View>
@@ -192,7 +196,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
               <Text style={[styles.smallBadgeText, { color: '#22c55e' }]}>✓ Following</Text>
             </View>
           )}
-          {trending && !soldOut && (
+          {trending && !availability && (
             <View style={[styles.smallBadge, { backgroundColor: '#F9731622', borderWidth: 1, borderColor: '#F9731655' }]}>
               <Text style={[styles.smallBadgeText, { color: '#F97316' }]}>🔥 Trending</Text>
             </View>
@@ -222,10 +226,10 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         <View style={styles.listFooter}>
           <Text style={[styles.listAttendees, { color: C.textMuted }]}>{event.attendees.toLocaleString()} going</Text>
           <Text style={[styles.listPrice, { color: soldOut ? C.textMuted : C.primary }]}>
-            {soldOut ? 'Resale only' : `From $${event.price}`}
+            {availability ?? `From $${event.price}`}
           </Text>
         </View>
-        {!soldOut && (
+        {!availability && (
           <View style={[styles.availBar, { backgroundColor: C.border, marginTop: 10 }]}>
             <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#EF4444' : C.primary }]} />
           </View>

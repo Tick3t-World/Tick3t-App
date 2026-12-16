@@ -68,11 +68,14 @@ export default function EventDetailScreen() {
     );
   }
 
-  const soldOut = event.available === 0;
+  const paused = event.saleStatus === 'scheduled' || event.saleStatus === 'closed';
+  const soldOut = event.available === 0 && !paused;
+  const nextRelease = event.nextSaleAt ? new Date(event.nextSaleAt).toLocaleString() : null;
+  const capacity = event.activeCapacity ?? event.total;
   const tier = event.tiers[selectedTier] ?? event.tiers[0] ?? {id:'',name:'Unavailable',price:0,perks:[],currency:event.currency};
   const total = tier.price * quantity;
   const availPct = event.total > 0 ? Math.min(100, event.attendees / event.total * 100) : 0;
-  const almostGone = event.available > 0 && event.total > 0 && event.available * 10 <= event.total * 3;
+  const almostGone = event.available > 0 && capacity > 0 && event.available * 10 <= capacity * 3;
   const inWaitlist = joinedWaitlist.has(event.id);
   const isWatched = watchlist.has(event.id);
   const waitlistCount = getWaitlistCount(event.id);
@@ -235,13 +238,13 @@ export default function EventDetailScreen() {
         </View>
 
         {/* Availability bar */}
-        {!soldOut && (
+        {!soldOut && !paused && (
           <View style={styles.availSection}>
             <View style={[styles.availBar, { backgroundColor: C.border }]}>
               <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#F59E0B' : C.primary }]} />
             </View>
             <Text style={[styles.availText, { color: almostGone ? '#F59E0B' : C.textMuted }]}>
-              {event.available} of {event.total} tickets left
+              {event.available} tickets available now
             </Text>
           </View>
         )}
@@ -275,7 +278,17 @@ export default function EventDetailScreen() {
             </View>
           </View>
 
-          {soldOut ? (
+          {nextRelease && <Text style={[styles.description, { color: C.text }]}>
+            {paused ? 'Ticket sales open ' : 'More tickets open '}{nextRelease}
+          </Text>}
+          {paused ? (
+            <View style={styles.section}>
+              {!nextRelease && <Text style={{ color: C.text }}>Ticket sales are closed.</Text>}
+              {!!event.resaleAvailable && <Pressable onPress={() => router.push('/(tabs)/marketplace')}>
+                <Text style={{ color: C.primary }}>Browse resale</Text>
+              </Pressable>}
+            </View>
+          ) : soldOut ? (
             <>
               {/* ── Waitlist ──────────────────────── */}
               <View style={styles.section}>
@@ -400,18 +413,22 @@ export default function EventDetailScreen() {
 
       {/* Sticky buy bar */}
       <View style={[styles.buyBar, { backgroundColor: C.card, borderTopColor: C.border }]}>
-        {soldOut ? (
+        {paused ? (
+          <Pressable style={[styles.buyBtn, { backgroundColor: C.primary }]} onPress={() => setRetry(n => n + 1)}>
+            <Text style={styles.buyBtnText}>Refresh availability</Text>
+          </Pressable>
+        ) : soldOut ? (
           <>
             <View>
               <Text style={[styles.buyTotal, { color: '#F87171', fontSize: 17, fontWeight: '800' }]}>Sold Out</Text>
-              <Text style={[styles.buyBreakdown, { color: C.textMuted }]}>Check marketplace for resale</Text>
+              <Text style={[styles.buyBreakdown, { color: C.textMuted }]}>{event.resaleAvailable ? 'Check marketplace for resale' : 'No active resale listings'}</Text>
             </View>
-            <Pressable
+            {!!event.resaleAvailable && <Pressable
               style={[styles.buyBtn, { backgroundColor: C.primary }]}
               onPress={() => router.push('/(tabs)/marketplace')}
             >
               <Text style={styles.buyBtnText}>Browse Resale →</Text>
-            </Pressable>
+            </Pressable>}
           </>
         ) : tier.price === 0 && (
           <>
