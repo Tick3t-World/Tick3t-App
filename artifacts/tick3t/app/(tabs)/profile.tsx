@@ -1,18 +1,20 @@
+import Constants from 'expo-constants';
+import SupportConversation from '@/components/SupportConversation';
 import { TICK3T_API_URL } from '@/constants/api';
 import React, { useState, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { customFetch } from '@workspace/api-client-react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, TextInput, Alert, Image,
-  Modal, KeyboardAvoidingView, Platform, Switch, Share, Animated,
+  Modal, KeyboardAvoidingView, Platform, Switch, Linking, Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
-import { useAuth } from '@/context/AuthContext';
-import { useApp, MOCK_ORGANIZERS, MOCK_SOCIAL_FRIENDS } from '@/context/AppContext';
+import { requestPasswordReset, useAuth } from '@/context/AuthContext';
+import { useApp } from '@/context/AppContext';
 import AuthPrompt from '@/components/AuthPrompt';
 
 // ── Shared bottom-sheet wrapper ───────────────────────────────────────────────
@@ -97,21 +99,17 @@ function formatSocialHandle(handle: string): string {
 export default function ProfileScreen() {
   const { colors: C, isDark, toggleTheme } = useTheme();
   const { user: authUser, signOut, isAuthenticated } = useAuth();
-  const { events, tickets, updateUser, user, marketplace, listedTicketIds, followedOrganizers, toggleFollowOrganizer, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
+  const { events, tickets, updateUser, updateBanner, user, marketplace, listedTicketIds, followState, followedOrganizers, organizers, toggleFollowOrganizer, profileStatus, reloadProfile, socialBusy, connectedSocials, connectSocial, disconnectSocial, getOrganizerEvents, primarySocial, setPrimarySocial, notifPrefs, setNotifPrefs } = useApp();
   const router = useRouter();
   const voucherAccess = useQuery({ queryKey: ['organizer-voucher-access', authUser?.id], queryFn: () => customFetch<{ vouchers: unknown[] }>(TICK3T_API_URL + '/organizers/me/vouchers', { responseType: 'json' }), enabled: isAuthenticated && !!authUser && !authUser.id.startsWith('user-'), retry: false, gcTime: 0 });
 
   // Profile edit
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(authUser?.name ?? user?.name ?? '');
-  const [email, setEmail] = useState(authUser?.email ?? user?.email ?? '');
 
   // Modal visibility
-  const [paynowModal, setPaynowModal] = useState(false);
-  const [walletModal, setWalletModal] = useState(false);
   const [notifModal, setNotifModal] = useState(false);
   const [securityModal, setSecurityModal] = useState(false);
-  const [referModal, setReferModal] = useState(false);
   const [helpModal, setHelpModal] = useState(false);
   const [socialModal, setSocialModal] = useState<string | null>(null);
   const [socialHandle, setSocialHandle] = useState('');
@@ -121,33 +119,16 @@ export default function ProfileScreen() {
   const [bannerSheet, setBannerSheet] = useState(false);
   const [bannerPicking, setBannerPicking] = useState(false);
 
-  // Paynow form
-  const [paynowPhone, setPaynowPhone] = useState('');
-  const [paynowName, setPaynowName] = useState('');
-  const [paynowEmail, setPaynowEmail] = useState('');
-  const [paynowSaved, setPaynowSaved] = useState(false);
-
-  // Wallet form
-  const [walletAddress, setWalletAddress] = useState('');
-  const [walletSaved, setWalletSaved] = useState(false);
-
-  // Notifications — prefs live in AppContext for cross-screen access
-
-  // Security
-  const [twoFA, setTwoFA] = useState(false);
-  const [biometric, setBiometric] = useState(true);
-
   if (!isAuthenticated) {
     return (
       <SafeAreaView style={[{ flex: 1 }, { backgroundColor: C.background }]} edges={['top']}>
         <AuthPrompt
           screen="Your Profile"
-          description="Sign in to manage your account, view your ticket history, and connect your Paynow and TON wallets."
+          description="Sign in to manage your account and view your tickets."
           icon="person-circle-outline"
           perks={[
-            'Edit your name, email and avatar',
+            'Update your display name and profile banner',
             'Track upcoming & attended events',
-            'Connect Paynow & TON NFT wallet',
           ]}
         />
       </SafeAreaView>
@@ -158,12 +139,10 @@ export default function ProfileScreen() {
   const past = tickets.filter(t => t.status === 'past').length;
   const totalSpent = tickets.reduce((s, t) => s + t.totalPaid, 0);
   const activeListings = [...listedTicketIds].length;
-  const displayName = authUser?.name ?? user?.name ?? 'Guest';
+  const displayName = user?.name ?? authUser?.name ?? 'Guest';
   const displayEmail = authUser?.email ?? user?.email ?? '';
   const initials = displayName.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
-  const referralCode = `TICK3T-${(displayName.replace(/\s/g, '').toUpperCase().slice(0, 4) || 'USER')}-${Math.abs(displayName.split('').reduce((a, c) => a + c.charCodeAt(0), 0) % 9000) + 1000}`;
-
-  const handleSave = () => { updateUser({ name, email }); setEditing(false); };
+  const handleSave = () => { void updateUser({ name }).then(() => setEditing(false)).catch(error => Alert.alert("Could not save profile", error.message)); };
 
   const handlePickBanner = async () => {
     setBannerPicking(true);
@@ -182,7 +161,7 @@ export default function ProfileScreen() {
       });
 
       if (!result.canceled && result.assets[0]?.uri) {
-        updateUser({ bannerImage: result.assets[0].uri });
+        await updateBanner(result.assets[0]);
         setBannerSheet(false);
       }
     } catch {
@@ -193,8 +172,7 @@ export default function ProfileScreen() {
   };
 
   const handleRemoveBanner = () => {
-    updateUser({ bannerImage: undefined });
-    setBannerSheet(false);
+    void updateBanner(null).then(() => setBannerSheet(false)).catch(() => Alert.alert("Could not remove the profile banner"));
   };
 
   const handleSignOut = () => {
@@ -204,31 +182,8 @@ export default function ProfileScreen() {
     ]);
   };
 
-  const handleSavePaynow = () => {
-    if (!paynowPhone.trim()) { Alert.alert('Required', 'Please enter your Paynow phone number.'); return; }
-    setPaynowSaved(true);
-    setTimeout(() => { setPaynowSaved(false); setPaynowModal(false); }, 1200);
-  };
-
-  const handleConnectWallet = () => {
-    if (!walletAddress.trim().startsWith('EQ') && !walletAddress.trim().startsWith('UQ')) {
-      Alert.alert('Invalid address', 'TON wallet addresses start with EQ… or UQ…');
-      return;
-    }
-    setWalletSaved(true);
-    setTimeout(() => { setWalletSaved(false); setWalletModal(false); }, 1200);
-  };
-
-  const handleShare = async () => {
-    try {
-      await Share.share({
-        message: `Join Tick3t and get blockchain-verified NFT tickets! Use my referral code ${referralCode} for a bonus.\n\nhttps://tick3t.app/refer/${referralCode}`,
-        title: 'Invite to Tick3t',
-      });
-    } catch { /* dismissed */ }
-  };
-
   const menuItems = [
+    { icon: 'people-outline' as const, label: 'Party Animals', value: 'Friends and shared events', onPress: () => router.push('/party-animals') },
     ...(voucherAccess.isSuccess ? [{ icon: 'pricetag-outline' as const, label: 'Organizer vouchers', value: 'Manage promotions', onPress: () => router.push('/organizer-vouchers') }] : []),
     { icon: 'gift-outline' as const, label: 'Gift Cards & Vouchers', value: 'Manage gifts', onPress: () => router.push('/gift-cards') },
     {
@@ -237,29 +192,13 @@ export default function ProfileScreen() {
       chevronColor: C.primary,
     },
     {
-      icon: 'cube-outline' as const, label: 'NFT Wallet',
-      value: walletAddress ? walletAddress.slice(0, 8) + '…' : 'TON Blockchain',
-      onPress: () => setWalletModal(true),
-    },
-    {
       icon: 'notifications-outline' as const, label: 'Notifications',
-      value: Object.values(notifPrefs).filter(Boolean).length + ' active',
+      value: profileStatus === 'ready' ? Object.values(notifPrefs).filter(Boolean).length + ' active' : profileStatus === 'loading' ? 'Loading…' : 'Unavailable',
       onPress: () => setNotifModal(true),
     },
     {
       icon: 'shield-checkmark-outline' as const, label: 'Security',
-      value: twoFA ? '2FA On' : 'Standard',
-      onPress: () => setSecurityModal(true),
-    },
-    {
-      icon: 'card-outline' as const, label: 'Paynow',
-      value: paynowPhone ? paynowPhone : 'Not linked',
-      onPress: () => setPaynowModal(true),
-    },
-    {
-      icon: 'gift-outline' as const, label: 'Refer Friends',
-      value: referralCode,
-      onPress: () => setReferModal(true),
+      value: '', onPress: () => setSecurityModal(true),
     },
     {
       icon: 'help-circle-outline' as const, label: 'Help & Support',
@@ -276,13 +215,14 @@ export default function ProfileScreen() {
           <View style={styles.headerRight}>
             <Pressable
               style={[styles.cogBtn, { borderColor: C.border, backgroundColor: C.card }]}
-              onPress={() => setSettingsModal(true)}
+              onPress={() => { reloadProfile(); setSettingsModal(true); }}
             >
               <Ionicons name="settings-outline" size={18} color={C.textSecondary} />
             </Pressable>
             <Pressable
               style={[styles.editBtn, { borderColor: C.border }]}
-              onPress={() => editing ? handleSave() : setEditing(true)}
+              disabled={profileStatus !== 'ready'}
+              onPress={() => { if (editing) handleSave(); else { setName(displayName); setEditing(true); } }}
             >
               <Text style={[styles.editBtnText, { color: editing ? C.primary : C.textSecondary }]}>
                 {editing ? 'Save' : 'Edit'}
@@ -356,7 +296,7 @@ export default function ProfileScreen() {
               {editing ? (
                 <View style={styles.editFields}>
                   <TextInput style={[styles.editInput, { color: C.text, borderColor: C.border, backgroundColor: C.card }]} value={name} onChangeText={setName} placeholder="Display name" placeholderTextColor={C.textMuted} />
-                  <TextInput style={[styles.editInput, { color: C.text, borderColor: C.border, backgroundColor: C.card }]} value={email} onChangeText={setEmail} placeholder="Email" placeholderTextColor={C.textMuted} keyboardType="email-address" />
+                  <TextInput style={[styles.editInput, { color: C.text, borderColor: C.border, backgroundColor: C.card }]} value={displayEmail} editable={false} placeholder="Email" placeholderTextColor={C.textMuted} keyboardType="email-address" />
                 </View>
               ) : (
                 <View style={styles.userInfo}>
@@ -366,10 +306,10 @@ export default function ProfileScreen() {
                     : <Text style={[styles.userEmail, { color: C.textSecondary }]}>{displayEmail}</Text>
                   }
                   <View style={styles.roleBadgeRow}>
-                    <View style={[styles.roleBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '44' }]}>
+                    {profileStatus === 'ready' && user && <View style={[styles.roleBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '44' }]}>
                       <Ionicons name="ticket-outline" size={11} color={C.primary} />
-                      <Text style={[styles.roleBadgeText, { color: C.primary }]}>Attendee</Text>
-                    </View>
+                      <Text style={[styles.roleBadgeText, { color: C.primary }]}>{user.role === 'organizer' ? 'Organizer' : user.role === 'admin' ? 'Admin' : 'Attendee'}</Text>
+                    </View>}
                     {brand && (
                       <View style={[styles.roleBadge, { backgroundColor: brand.color + '22', borderColor: brand.color + '44' }]}>
                         {brand.ionicon
@@ -379,10 +319,6 @@ export default function ProfileScreen() {
                         <Text style={[styles.roleBadgeText, { color: brand.color }]}>{brand.label}</Text>
                       </View>
                     )}
-                    <View style={[styles.roleBadge, { backgroundColor: '#6366F122', borderColor: '#6366F144' }]}>
-                      <Ionicons name="cube-outline" size={11} color="#818CF8" />
-                      <Text style={[styles.roleBadgeText, { color: '#818CF8' }]}>NFT Member</Text>
-                    </View>
                   </View>
                 </View>
               )}
@@ -392,6 +328,11 @@ export default function ProfileScreen() {
         </View>
 
         {/* Following — Instagram/X stories row */}
+        {followState.status !== 'ready' && (
+          <Pressable disabled={followState.status === 'loading'} onPress={followState.retry} style={{ padding: 16 }}>
+            <Text style={{ color: C.text }}>{followState.status === 'error' ? 'Could not load followed organizers. Tap to retry.' : 'Loading followed organizers…'}</Text>
+          </Pressable>
+        )}
         {followedOrganizers.size > 0 && (
           <View style={styles.followingSection}>
             <View style={styles.followingHeader}>
@@ -399,16 +340,16 @@ export default function ProfileScreen() {
               <Text style={[styles.followingCount, { color: C.textMuted }]}>{followedOrganizers.size} organizer{followedOrganizers.size !== 1 ? 's' : ''}</Text>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.storiesRow}>
-              {[...followedOrganizers].map(name => {
-                const org = MOCK_ORGANIZERS[name];
-                const color = org?.color ?? C.primary;
+              {organizers.map(org => {
+                const name = org.name || 'Organizer';
+                const color = C.primary;
                 const initials = name.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
                 const shortName = name.split(' ')[0];
                 return (
                   <Pressable
-                    key={name}
+                    key={org.id}
                     style={styles.storyItem}
-                    onPress={() => setActiveOrgSheet(name)}
+                    onPress={() => setActiveOrgSheet(org.id)}
                   >
                     <View style={[styles.storyRing, { borderColor: color }]}>
                       <View style={[styles.storyAvatar, { backgroundColor: color + '25' }]}>
@@ -423,149 +364,17 @@ export default function ProfileScreen() {
           </View>
         )}
 
-        {/* Party Animals */}
-        {(() => {
-          const today = todayDate().getTime();
-
-          const friendsWithMeta = MOCK_SOCIAL_FRIENDS.map(friend => {
-            const friendEvents = friend.attendingEventIds
-              .map(eid => events.find(e => e.id === eid))
-              .filter(Boolean) as typeof events;
-            const dates = friendEvents.map(ev => parseDateStr(ev.date).getTime());
-            const isLive = dates.some(d => d === today);
-            const earliest = dates.length ? Math.min(...dates) : Infinity;
-            return { friend, friendEvents, isLive, earliest };
-          }).sort((a, b) => {
-            if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
-            return a.earliest - b.earliest;
-          });
-
-          return (
-            <View style={styles.partySection}>
-              <View style={styles.partyHeader}>
-                <Text style={[styles.partyTitle, { color: C.text }]}>Party Animals 🎉</Text>
-                <Text style={[styles.partySub, { color: C.textMuted }]}>Your circle, their plans</Text>
-              </View>
-              <View style={styles.partyFeed}>
-                {friendsWithMeta.map(({ friend, friendEvents, isLive }) => {
-                  const isExpanded = expandedFriend === friend.id;
-                  return (
-                    <View key={friend.id}>
-                      <Pressable
-                        style={[
-                          styles.partyRow,
-                          { backgroundColor: C.card, borderColor: isLive ? friend.color + '55' : C.border },
-                          isLive && { borderWidth: 1.5 },
-                        ]}
-                        onPress={() => setExpandedFriend(isExpanded ? null : friend.id)}
-                      >
-                        {isLive
-                          ? <BuzzingRing color={friend.color} initials={friend.initials} />
-                          : (
-                            <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-                              <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: friend.color + '22',
-                                alignItems: 'center', justifyContent: 'center' }}>
-                                <Text style={{ color: friend.color, fontSize: 13, fontWeight: '900' }}>{friend.initials}</Text>
-                              </View>
-                            </View>
-                          )
-                        }
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Text style={[styles.partyFriendName, { color: C.text }]}>{friend.name}</Text>
-                            {isLive && (
-                              <View style={[styles.partyLiveChip, { backgroundColor: friend.color + '22', borderColor: friend.color + '55' }]}>
-                                <Text style={[styles.partyLiveText, { color: friend.color }]}>● LIVE</Text>
-                              </View>
-                            )}
-                          </View>
-                          <Text style={[styles.partyHandle, { color: C.textMuted }]}>{friend.handle}</Text>
-                        </View>
-                        <View style={[styles.partyCountChip, { backgroundColor: C.surface, borderColor: C.border }]}>
-                          <Text style={[styles.partyCountText, { color: C.textSecondary }]}>
-                            {friendEvents.length} {friendEvents.length === 1 ? 'event' : 'events'}
-                          </Text>
-                        </View>
-                        <Ionicons
-                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                          size={16}
-                          color={C.textMuted}
-                        />
-                      </Pressable>
-
-                      {isExpanded && (
-                        <View style={styles.partyExpanded}>
-                          {/* Events */}
-                          {friendEvents.map(ev => {
-                            const evDate = parseDateStr(ev.date).getTime();
-                            const isEvLive = evDate === today;
-                            return (
-                              <Pressable
-                                key={ev.id}
-                                style={[styles.partyEventRow, { backgroundColor: C.surface, borderColor: C.border }]}
-                                onPress={() => router.push(`/event/${ev.id}` as never)}
-                              >
-                                <Ionicons name="ticket-outline" size={14} color={friend.color} />
-                                <Text style={[styles.partyEventTitle, { color: C.text }]} numberOfLines={1}>{ev.title}</Text>
-                                {isEvLive ? (
-                                  <View style={[styles.partyLiveChip, { backgroundColor: friend.color + '22', borderColor: friend.color + '55' }]}>
-                                    <Text style={[styles.partyLiveText, { color: friend.color }]}>NOW</Text>
-                                  </View>
-                                ) : (
-                                  <View style={[styles.partyDateChip, { backgroundColor: C.card, borderColor: C.border }]}>
-                                    <Text style={[styles.partyDateText, { color: C.textMuted }]}>
-                                      {ev.date.split(',')[0].split(' ').slice(0, 2).join(' ')}
-                                    </Text>
-                                  </View>
-                                )}
-                                <Ionicons name="chevron-forward" size={13} color={C.textMuted} />
-                              </Pressable>
-                            );
-                          })}
-                          {/* Socials */}
-                          {friend.socials.length > 0 && (
-                            <View style={[styles.partySocialsRow, { borderColor: C.border }]}>
-                              <Ionicons name="share-social-outline" size={13} color={C.textMuted} />
-                              <Text style={[styles.partySocialsLabel, { color: C.textMuted }]}>Find on</Text>
-                              {friend.socials.map(s => {
-                                const igColor = '#E1306C';
-                                const twColor = '#1A8CD8';
-                                const col = s.platform === 'instagram' ? igColor : twColor;
-                                return (
-                                  <View
-                                    key={s.platform}
-                                    style={[styles.partySocialChip, { backgroundColor: col + '18', borderColor: col + '44' }]}
-                                  >
-                                    {s.platform === 'instagram'
-                                      ? <Ionicons name="logo-instagram" size={11} color={col} />
-                                      : <Text style={{ fontSize: 10, color: col, fontWeight: '900', lineHeight: 13 }}>𝕏</Text>
-                                    }
-                                    <Text style={[styles.partySocialHandle, { color: col }]}>@{s.handle}</Text>
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          )}
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          );
-        })()}
-
         {/* Social connect modal */}
         {socialModal !== null && (
           <BottomSheet
             visible
             onClose={() => { setSocialModal(null); setSocialHandle(''); }}
-            title={`Connect ${socialModal === 'instagram' ? 'Instagram' : 'X (Twitter)'}`}
+            title={`${socialModal === 'instagram' ? 'Instagram' : 'X (Twitter)'} handle`}
           >
             <Text style={[styles.sheetDesc, { color: C.textMuted }]}>
-              Enter your @handle so we can surface when people you follow also attend events. We never post on your behalf.
+              Save your public handle to your Tick3t profile.
             </Text>
+            {profileStatus === 'error' && <Pressable onPress={reloadProfile}><Text style={{ color: C.text }}>Profile unavailable. Tap to retry.</Text></Pressable>}
             <View style={styles.formField}>
               <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Your handle</Text>
               <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
@@ -582,15 +391,22 @@ export default function ProfileScreen() {
               </View>
             </View>
             <Pressable
+              disabled={socialBusy || profileStatus !== 'ready' || !socialHandle.trim()}
               style={[styles.sheetBtn, { backgroundColor: C.primary, opacity: socialHandle.trim() ? 1 : 0.45 }]}
               onPress={() => {
                 if (!socialHandle.trim()) return;
-                connectSocial(socialModal!, formatSocialHandle(socialHandle));
-                setSocialModal(null);
-                setSocialHandle('');
+                const handle = socialHandle.trim().replace(/^@/, '');
+                if (!(socialModal === 'instagram' ? /^[a-zA-Z0-9_.]{1,30}$/ : /^[a-zA-Z0-9_]{1,15}$/).test(handle)) {
+                  Alert.alert('Invalid handle', socialModal === 'instagram' ? 'Use up to 30 letters, numbers, periods or underscores.' : 'Use up to 15 letters, numbers or underscores.');
+                  return;
+                }
+                void connectSocial(socialModal!, handle).then(() => {
+                  setSocialModal(null);
+                  setSocialHandle('');
+                }).catch(() => Alert.alert('Could not save the social handle'));
               }}
             >
-              <Text style={styles.sheetBtnText}>Connect Account</Text>
+              <Text style={styles.sheetBtnText}>{socialBusy ? 'Saving…' : 'Save handle'}</Text>
             </Pressable>
           </BottomSheet>
         )}
@@ -600,9 +416,10 @@ export default function ProfileScreen() {
 
       {/* ── Organizer detail sheet ───────────────────────────────── */}
       {activeOrgSheet !== null && (() => {
-        const org = MOCK_ORGANIZERS[activeOrgSheet];
-        const color = org?.color ?? C.primary;
-        const initials = activeOrgSheet.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
+        const org = organizers.find(item => item.id === activeOrgSheet);
+        const name = org?.name || 'Organizer';
+        const color = C.primary;
+        const initials = name.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
         const isFollowing = followedOrganizers.has(activeOrgSheet);
         const orgEvents = getOrganizerEvents(activeOrgSheet).slice(0, 4);
         return (
@@ -618,29 +435,27 @@ export default function ProfileScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[styles.orgSheetName, { color: C.text }]} numberOfLines={1}>{activeOrgSheet}</Text>
-                      <Ionicons name="checkmark-circle" size={16} color="#22c55e" />
+                      <Text style={[styles.orgSheetName, { color: C.text }]} numberOfLines={1}>{name}</Text>
+                      {org?.verified && <Ionicons name="checkmark-circle" size={16} color="#22c55e" />}
                     </View>
                     <Text style={[styles.orgSheetStats, { color: C.textMuted }]}>
-                      {org ? `${(org.followerCount / 1000).toFixed(1)}k followers · ${org.eventCount} events` : 'Organizer'}
+                      {org ? `${org.followerCount.toLocaleString()} followers` : 'Organizer'}
                     </Text>
                   </View>
                   <Pressable
                     style={[styles.orgSheetFollowBtn, isFollowing
                       ? { backgroundColor: '#22c55e15', borderColor: '#22c55e55' }
                       : { backgroundColor: color + '18', borderColor: color + '66' }]}
-                    onPress={() => toggleFollowOrganizer(activeOrgSheet)}
+                    disabled={followState.status === 'loading'}
+                    onPress={() => followState.status === 'error' ? followState.retry() : void toggleFollowOrganizer(activeOrgSheet).catch(() => Alert.alert("Could not update follow"))}
                   >
                     <Ionicons name={isFollowing ? 'checkmark' : 'add'} size={14} color={isFollowing ? '#22c55e' : color} />
                     <Text style={[styles.orgSheetFollowText, { color: isFollowing ? '#22c55e' : color }]}>
-                      {isFollowing ? 'Following' : 'Follow'}
+                      {followState.status === 'error' ? 'Retry' : followState.status === 'loading' ? 'Checking…' : isFollowing ? 'Following' : 'Follow'}
                     </Text>
                   </Pressable>
                 </View>
                 <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 4 }}>
-                  {org?.bio && (
-                    <Text style={[styles.orgSheetBio, { color: C.textSecondary }]}>{org.bio}</Text>
-                  )}
                   {orgEvents.length > 0 && (
                     <View style={styles.orgSheetEventsSection}>
                       <Text style={[styles.orgSheetSectionTitle, { color: C.textMuted }]}>Upcoming Events</Text>
@@ -665,7 +480,7 @@ export default function ProfileScreen() {
                   {isFollowing && (
                     <Pressable
                       style={[styles.orgSheetUnfollow, { borderColor: '#EF444430' }]}
-                      onPress={() => { toggleFollowOrganizer(activeOrgSheet); setActiveOrgSheet(null); }}
+                      onPress={() => { void toggleFollowOrganizer(activeOrgSheet).then(() => setActiveOrgSheet(null)).catch(() => Alert.alert("Could not update follow")); }}
                     >
                       <Ionicons name="person-remove-outline" size={16} color="#F87171" />
                       <Text style={styles.orgSheetUnfollowText}>Unfollow Organizer</Text>
@@ -708,13 +523,17 @@ export default function ProfileScreen() {
                     </Pressable>
                   </View>
                 </View>
-                {/* Connected Socials */}
+                {/* Social handles */}
                 <View style={[styles.socialCard, { backgroundColor: C.surface, borderColor: C.border, marginHorizontal: 0, marginTop: 14 }]}>
                   <View style={styles.socialCardHeader}>
-                    <Text style={[styles.socialCardTitle, { color: C.text }]}>Connected Socials</Text>
-                    <Text style={[styles.socialCardSubtitle, { color: C.textMuted }]}>Primary platform sets your profile look</Text>
+                    <Text style={[styles.socialCardTitle, { color: C.text }]}>Social handles</Text>
+                    <Text style={[styles.socialCardSubtitle, { color: C.textMuted }]}>The primary handle appears on your profile. Handles are unverified.</Text>
                   </View>
-                  {([
+                  {profileStatus !== 'ready' ? (
+                    <Pressable disabled={profileStatus === 'loading'} onPress={reloadProfile}>
+                      <Text style={{ color: C.text }}>{profileStatus === 'loading' ? 'Loading profile…' : 'Profile unavailable. Tap to retry.'}</Text>
+                    </Pressable>
+                  ) : ([
                     { platform: 'instagram', icon: '📸', label: 'Instagram', color: '#E1306C' },
                     { platform: 'twitter', icon: '𝕏', label: 'X (Twitter)', color: '#1DA1F2' },
                   ] as const).map((s, i) => {
@@ -735,13 +554,13 @@ export default function ProfileScreen() {
                             )}
                           </View>
                           <Text style={[styles.socialHandleText, { color: connected ? s.color : C.textMuted }]}>
-                            {connected ? formatSocialHandle(connectedSocials[s.platform]) : 'Not connected'}
+                            {connected ? formatSocialHandle(connectedSocials[s.platform]) : 'No handle saved'}
                           </Text>
                         </View>
                         <View style={{ gap: 6 }}>
                           {connected && (
                             <Pressable
-                              onPress={() => setPrimarySocial(isPrimary ? null : s.platform)}
+                              disabled={socialBusy} onPress={() => setPrimarySocial(isPrimary ? null : s.platform)}
                               style={[styles.primaryBtn, isPrimary
                                 ? { backgroundColor: s.color + '22', borderColor: s.color + '55' }
                                 : { backgroundColor: C.card, borderColor: C.border }]}
@@ -751,18 +570,17 @@ export default function ProfileScreen() {
                               </Text>
                             </Pressable>
                           )}
-                          {connected ? (
-                            <Pressable onPress={() => disconnectSocial(s.platform)} style={styles.socialDisconnect}>
-                              <Text style={styles.socialDisconnectText}>Disconnect</Text>
-                            </Pressable>
-                          ) : (
-                            <Pressable
-                              onPress={() => { setSocialModal(s.platform); setSocialHandle(''); setSettingsModal(false); }}
-                              style={[styles.socialConnect, { backgroundColor: s.color + '18', borderColor: s.color + '44' }]}
-                            >
-                              <Text style={[styles.socialConnectText, { color: s.color }]}>Connect</Text>
+                          {connected && (
+                            <Pressable disabled={socialBusy} onPress={() => disconnectSocial(s.platform)} style={styles.socialDisconnect}>
+                              <Text style={styles.socialDisconnectText}>Remove</Text>
                             </Pressable>
                           )}
+                            <Pressable disabled={socialBusy}
+                              onPress={() => { setSocialModal(s.platform); setSocialHandle(connectedSocials[s.platform] ?? ''); setSettingsModal(false); }}
+                              style={[styles.socialConnect, { backgroundColor: s.color + '18', borderColor: s.color + '44' }]}
+                            >
+                              <Text style={[styles.socialConnectText, { color: s.color }]}>{connected ? 'Edit' : 'Add'}</Text>
+                            </Pressable>
                         </View>
                       </View>
                     );
@@ -790,7 +608,13 @@ export default function ProfileScreen() {
                 {/* Become Organizer */}
                 <Pressable
                   style={[styles.upgradeBanner, { backgroundColor: C.primary + '12', borderColor: C.primary + '35', marginTop: 14 }]}
-                  onPress={() => { setSettingsModal(false); Alert.alert('Become an Organizer', 'Create and manage your own events on Tick3t.\n\nOrganizer upgrade coming soon!'); }}
+                  onPress={() => {
+                    setSettingsModal(false);
+                    Alert.alert('Organizer applications', 'Apply from your account on tick3t.club.', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Open Tick3t', onPress: () => void Linking.openURL('https://tick3t.club/upgrade-to-organizer') },
+                    ]);
+                  }}
                 >
                   <View style={[styles.upgradeIcon, { backgroundColor: C.primary + '20' }]}>
                     <Ionicons name="megaphone-outline" size={20} color={C.primary} />
@@ -811,8 +635,8 @@ export default function ProfileScreen() {
                 </Pressable>
                 {/* Footer */}
                 <View style={[styles.footer, { paddingTop: 16 }]}>
-                  <Text style={[styles.footerText, { color: C.textMuted }]}>Tick3t · Own Your Access</Text>
-                  <Text style={[styles.footerText, { color: C.textMuted }]}>v1.0.0 · NFT powered by TON · Payments by Paynow</Text>
+                  <Text style={[styles.footerText, { color: C.textMuted }]}>Tick3t · Life happens live</Text>
+                  {Constants.expoConfig?.version && <Text style={[styles.footerText, { color: C.textMuted }]}>v{Constants.expoConfig.version}</Text>}
                 </View>
                 <View style={{ height: 20 }} />
               </ScrollView>
@@ -821,76 +645,11 @@ export default function ProfileScreen() {
         </Modal>
       )}
 
-      {/* ── Paynow Modal ─────────────────────────────────────────── */}
-      <BottomSheet visible={paynowModal} onClose={() => setPaynowModal(false)} title="Link Paynow">
-        <Text style={[styles.sheetDesc, { color: C.textMuted }]}>
-          Add your Paynow details for faster ticket purchases and resale withdrawals.
-        </Text>
-        <View style={styles.formField}>
-          <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Phone number</Text>
-          <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
-            <Ionicons name="call-outline" size={16} color={C.textMuted} />
-            <TextInput style={[styles.fieldText, { color: C.text }]} placeholder="e.g. 0771234567" placeholderTextColor={C.textMuted} value={paynowPhone} onChangeText={setPaynowPhone} keyboardType="phone-pad" />
-          </View>
-        </View>
-        <View style={styles.formField}>
-          <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Account holder name</Text>
-          <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
-            <Ionicons name="person-outline" size={16} color={C.textMuted} />
-            <TextInput style={[styles.fieldText, { color: C.text }]} placeholder="Your full name" placeholderTextColor={C.textMuted} value={paynowName} onChangeText={setPaynowName} />
-          </View>
-        </View>
-        <View style={styles.formField}>
-          <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Email (optional)</Text>
-          <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
-            <Ionicons name="mail-outline" size={16} color={C.textMuted} />
-            <TextInput style={[styles.fieldText, { color: C.text }]} placeholder="email@example.com" placeholderTextColor={C.textMuted} value={paynowEmail} onChangeText={setPaynowEmail} keyboardType="email-address" autoCapitalize="none" />
-          </View>
-        </View>
-        <Text style={[styles.sheetNote, { color: C.textMuted }]}>
-          Your payment details are encrypted and only used for ticket purchases and resale payouts.
-        </Text>
-        <Pressable
-          style={[styles.sheetBtn, { backgroundColor: paynowSaved ? '#22c55e' : C.primary }]}
-          onPress={handleSavePaynow}
-        >
-          {paynowSaved
-            ? <><Ionicons name="checkmark-circle" size={18} color="#fff" /><Text style={styles.sheetBtnText}>Saved!</Text></>
-            : <Text style={styles.sheetBtnText}>Save Payment Details</Text>
-          }
-        </Pressable>
-      </BottomSheet>
-
-      {/* ── NFT Wallet Modal ─────────────────────────────────────── */}
-      <BottomSheet visible={walletModal} onClose={() => setWalletModal(false)} title="TON Wallet">
-        <Text style={[styles.sheetDesc, { color: C.textMuted }]}>
-          Connect your TON wallet to receive NFT tickets directly on-chain. Not required — tickets are also delivered to your Vault automatically.
-        </Text>
-        <View style={[styles.tonInfoRow, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
-          <Ionicons name="cube-outline" size={20} color="#818CF8" />
-          <Text style={[styles.tonInfoText, { color: '#818CF8' }]}>Every Tick3t ticket is an NFT on the TON blockchain, unique and non-duplicable.</Text>
-        </View>
-        <View style={styles.formField}>
-          <Text style={[styles.fieldLabel, { color: C.textSecondary }]}>Wallet address</Text>
-          <View style={[styles.fieldInput, { borderColor: C.border, backgroundColor: C.surface }]}>
-            <Ionicons name="wallet-outline" size={16} color={C.textMuted} />
-            <TextInput style={[styles.fieldText, { color: C.text }]} placeholder="EQx… or UQx…" placeholderTextColor={C.textMuted} value={walletAddress} onChangeText={setWalletAddress} autoCapitalize="none" autoCorrect={false} />
-          </View>
-        </View>
-        <Pressable
-          style={[styles.sheetBtn, { backgroundColor: walletSaved ? '#22c55e' : C.primary }]}
-          onPress={handleConnectWallet}
-        >
-          {walletSaved
-            ? <><Ionicons name="checkmark-circle" size={18} color="#fff" /><Text style={styles.sheetBtnText}>Connected!</Text></>
-            : <><Ionicons name="link-outline" size={18} color="#fff" /><Text style={styles.sheetBtnText}>Connect Wallet</Text></>
-          }
-        </Pressable>
-      </BottomSheet>
-
       {/* ── Notifications Modal ──────────────────────────────────── */}
       <BottomSheet visible={notifModal} onClose={() => setNotifModal(false)} title="Notifications">
-        {([
+        {profileStatus !== 'ready' ? <Pressable disabled={profileStatus === 'loading'} onPress={reloadProfile}>
+          <Text style={{ color: C.text }}>{profileStatus === 'loading' ? 'Loading preferences…' : 'Preferences unavailable. Tap to retry.'}</Text>
+        </Pressable> : ([
           { label: 'Upcoming events', desc: 'Reminders before your events', key: 'events' as const },
           { label: 'Resale activity', desc: 'When your listings get offers or sell', key: 'resale' as const },
           { label: 'Ticket transfers', desc: 'When tickets are sent or received', key: 'transfers' as const },
@@ -915,26 +674,9 @@ export default function ProfileScreen() {
 
       {/* ── Security Modal ───────────────────────────────────────── */}
       <BottomSheet visible={securityModal} onClose={() => setSecurityModal(false)} title="Security">
-        {[
-          { label: 'Two-factor authentication', desc: 'Require a code when signing in', value: twoFA, setter: setTwoFA, accent: true },
-          { label: 'Biometric unlock', desc: 'Use Face ID or fingerprint', value: biometric, setter: setBiometric, accent: false },
-        ].map((item, i) => (
-          <View key={i} style={[styles.settingRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.settingLabel, { color: C.text }]}>{item.label}</Text>
-              <Text style={[styles.settingDesc, { color: C.textMuted }]}>{item.desc}</Text>
-            </View>
-            <Switch
-              value={item.value}
-              onValueChange={item.setter}
-              trackColor={{ false: C.border, true: C.primary + '88' }}
-              thumbColor={item.value ? C.primary : C.textMuted}
-            />
-          </View>
-        ))}
         <Pressable
           style={[styles.settingRow, { borderTopWidth: 1, borderTopColor: C.border }]}
-          onPress={() => Alert.alert('Change Password', 'A password reset link will be sent to ' + displayEmail)}
+          onPress={() => void requestPasswordReset(displayEmail).then(() => Alert.alert('Password reset requested', 'Check your account email for the reset link.')).catch(() => Alert.alert('Could not request a password reset'))}
         >
           <View style={{ flex: 1 }}>
             <Text style={[styles.settingLabel, { color: C.text }]}>Change password</Text>
@@ -944,52 +686,9 @@ export default function ProfileScreen() {
         </Pressable>
       </BottomSheet>
 
-      {/* ── Refer Friends Modal ──────────────────────────────────── */}
-      <BottomSheet visible={referModal} onClose={() => setReferModal(false)} title="Refer Friends">
-        <Text style={[styles.sheetDesc, { color: C.textMuted }]}>
-          Share your referral code with friends. When they buy their first ticket you both get a bonus.
-        </Text>
-        <View style={[styles.referCodeBox, { backgroundColor: C.surface, borderColor: C.primary + '44' }]}>
-          <Text style={[styles.referCodeLabel, { color: C.textMuted }]}>Your referral code</Text>
-          <Text style={[styles.referCode, { color: C.primary }]}>{referralCode}</Text>
-        </View>
-        <View style={styles.referPerks}>
-          {['You get $10 off your next ticket', 'Your friend gets $5 off their first ticket', 'Bonus NFT badge for every 5 referrals'].map((perk, i) => (
-            <View key={i} style={styles.referPerk}>
-              <Ionicons name="checkmark-circle-outline" size={16} color={C.primary} />
-              <Text style={[styles.referPerkText, { color: C.textSecondary }]}>{perk}</Text>
-            </View>
-          ))}
-        </View>
-        <Pressable style={[styles.sheetBtn, { backgroundColor: C.primary }]} onPress={handleShare}>
-          <Ionicons name="share-outline" size={18} color="#fff" />
-          <Text style={styles.sheetBtnText}>Share Referral Code</Text>
-        </Pressable>
-      </BottomSheet>
-
       {/* ── Help & Support Modal ─────────────────────────────────── */}
       <BottomSheet visible={helpModal} onClose={() => setHelpModal(false)} title="Help & Support">
-        {[
-          { icon: 'mail-outline' as const, title: 'Email Support', desc: 'support@tick3t.app', onPress: () => Alert.alert('Email us', 'Send your query to support@tick3t.app') },
-          { icon: 'chatbubble-ellipses-outline' as const, title: 'Live Chat', desc: 'Avg. response < 2 minutes', onPress: () => Alert.alert('Live Chat', 'Live chat opens Mon–Fri 9am–6pm CAT.') },
-          { icon: 'document-text-outline' as const, title: 'FAQs', desc: 'Browse common questions', onPress: () => Alert.alert('FAQs', 'How do I get my ticket?\n→ Tickets appear instantly in your Vault.\n\nHow do I resell a ticket?\n→ Tap "List for Resale" in your Vault.\n\nHow are tickets verified?\n→ Every ticket is an NFT on the TON blockchain.') },
-          { icon: 'bug-outline' as const, title: 'Report a Bug', desc: 'Help us improve the app', onPress: () => Alert.alert('Report Bug', 'Please email bugs@tick3t.app with a description and your device model. Thank you!') },
-        ].map((item, i) => (
-          <Pressable
-            key={i}
-            style={[styles.helpRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}
-            onPress={item.onPress}
-          >
-            <View style={[styles.helpIcon, { backgroundColor: C.surface }]}>
-              <Ionicons name={item.icon} size={18} color={C.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.helpTitle, { color: C.text }]}>{item.title}</Text>
-              <Text style={[styles.helpDesc, { color: C.textMuted }]}>{item.desc}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
-          </Pressable>
-        ))}
+        {helpModal && authUser && <SupportConversation key={authUser.id} account={authUser.id} />}
       </BottomSheet>
 
       <BottomSheet visible={bannerSheet} onClose={() => setBannerSheet(false)} title="Profile banner">

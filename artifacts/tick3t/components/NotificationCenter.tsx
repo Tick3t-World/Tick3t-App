@@ -10,7 +10,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
 import { useApp } from '@/context/AppContext';
 import { AppNotification, NotificationType } from '@/types';
-import { TYPE_TO_PREF } from '@/context/notificationUtils';
+
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -63,6 +63,8 @@ function groupNotifications(notifs: AppNotification[]): NotifSection[] {
 }
 
 const TYPE_META: Record<NotificationType, { icon: string; color: string }> = {
+  account: { icon: 'notifications-outline', color: '#6366F1' },
+  offer_update: { icon: 'pricetag-outline', color: '#F59E0B' },
   event_reminder:        { icon: 'calendar-outline',          color: '#6366F1' },
   saved_almost_sold_out: { icon: 'heart-outline',             color: '#F87171' },
   offer_received:        { icon: 'pricetag-outline',          color: '#F59E0B' },
@@ -177,7 +179,7 @@ function UndoToast({
   });
 
   const label = isAllCleared
-    ? 'All notifications cleared'
+    ? 'Selected notifications cleared'
     : count === 1
     ? 'Notification dismissed'
     : `${count} notifications dismissed`;
@@ -202,26 +204,29 @@ export default function NotificationCenter({ visible, onClose }: Props) {
   const { colors: C } = useTheme();
   const router = useRouter();
   const {
-    notifications, markAllRead, markNotifRead, dismissNotif, notifPrefs, setPendingDismissedIds,
+    notifications, markAllRead, markNotifRead, dismissNotifications, setPendingDismissedIds,
+    notificationStatus, refreshNotifications, moreNotifications, loadOlderNotifications,
   } = useApp();
+
+  useEffect(() => { if (visible) refreshNotifications(); }, [visible, refreshNotifications]);
 
   // ── Pending-dismissal (undo) state ────────────────────────────────────────
   const [pendingDismissals, setPendingDismissals] = useState<AppNotification[]>([]);
   const [isAllCleared, setIsAllCleared] = useState(false);
   const pendingRef = useRef<AppNotification[]>([]);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dismissNotifRef = useRef(dismissNotif);
-  useEffect(() => { dismissNotifRef.current = dismissNotif; }, [dismissNotif]);
+  const dismissNotifRef = useRef(dismissNotifications);
+  useEffect(() => { dismissNotifRef.current = dismissNotifications; }, [dismissNotifications]);
 
   // Keep context badge in sync with optimistically-hidden notifications
   useEffect(() => {
     setPendingDismissedIds(new Set(pendingDismissals.map(n => n.id)));
   }, [pendingDismissals, setPendingDismissedIds]);
 
-  // Commit pending dismissals to context (writes AsyncStorage)
+  // Commit only the selected IDs after the undo window closes.
   const commitPending = useCallback(() => {
     const toCommit = pendingRef.current;
-    toCommit.forEach(n => dismissNotifRef.current(n.id));
+    dismissNotifRef.current(toCommit.map(n => n.id));
     pendingRef.current = [];
     setPendingDismissals([]);
     setIsAllCleared(false);
@@ -257,8 +262,7 @@ export default function NotificationCenter({ visible, onClose }: Props) {
     scheduleCommit(newPending);
   }, [notifications, scheduleCommit]);
 
-  // Handle clear all — queues every notification in context (matching original
-  // dismissAllNotifs behaviour), not just the preference-visible subset.
+  // Keep alerts received after this selection in the inbox.
   const handleClearAll = useCallback(() => {
     if (notifications.length === 0) return;
     const combined = [...notifications];
@@ -278,11 +282,7 @@ export default function NotificationCenter({ visible, onClose }: Props) {
 
   // ── Derived visible list (excludes pending dismissals) ────────────────────
   const pendingIdSet = new Set(pendingDismissals.map(n => n.id));
-  const visible_notifs = notifications.filter(n => {
-    const pref = TYPE_TO_PREF[n.type] as keyof typeof notifPrefs;
-    return notifPrefs[pref] !== false && !pendingIdSet.has(n.id);
-  });
-
+  const visible_notifs = notifications.filter(n => !pendingIdSet.has(n.id));
   const unreadCount = visible_notifs.filter(n => !n.read).length;
   // Also count pending unread for the badge — pending are temporarily hidden
   const showClearAll = visible_notifs.length > 0 || pendingDismissals.length > 0;
@@ -321,12 +321,12 @@ export default function NotificationCenter({ visible, onClose }: Props) {
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
               {unreadCount > 0 && (
                 <Pressable onPress={() => markAllRead()}>
-                  <Text style={[styles.headerBtn, { color: C.primary }]}>Mark all read</Text>
+                  <Text style={[styles.headerBtn, { color: C.primary }]}>{moreNotifications ? 'Read shown' : 'Mark all read'}</Text>
                 </Pressable>
               )}
               {showClearAll && (
                 <Pressable onPress={handleClearAll}>
-                  <Text style={[styles.headerBtn, { color: C.textSecondary }]}>Clear all</Text>
+                  <Text style={[styles.headerBtn, { color: C.textSecondary }]}>{moreNotifications ? 'Clear shown' : 'Clear all'}</Text>
                 </Pressable>
               )}
               <Pressable onPress={onClose} style={[styles.closeBtn, { backgroundColor: C.surface }]}>
@@ -341,7 +341,13 @@ export default function NotificationCenter({ visible, onClose }: Props) {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: toastVisible ? 64 : 24 }}
           >
-            {visible_notifs.length === 0 && !toastVisible ? (
+            {notificationStatus === 'error' ? (
+              <Pressable style={styles.emptyState} onPress={refreshNotifications}>
+                <Text style={{ color: C.primary }}>Could not load notifications · Retry</Text>
+              </Pressable>
+            ) : notificationStatus === 'loading' ? (
+              <Text style={{ color: C.textMuted }}>Loading notifications…</Text>
+            ) : visible_notifs.length === 0 && !toastVisible ? (
               <View style={styles.emptyState}>
                 <Ionicons name="notifications-off-outline" size={52} color={C.textMuted} />
                 <Text style={[styles.emptyTitle, { color: C.text }]}>All caught up!</Text>
@@ -378,6 +384,11 @@ export default function NotificationCenter({ visible, onClose }: Props) {
                   </View>
                 ))}
               </View>
+            )}
+            {moreNotifications && notificationStatus === 'ready' && (
+              <Pressable style={{ padding: 16 }} onPress={loadOlderNotifications}>
+                <Text style={{ color: C.primary }}>Load older notifications</Text>
+              </Pressable>
             )}
           </ScrollView>
 

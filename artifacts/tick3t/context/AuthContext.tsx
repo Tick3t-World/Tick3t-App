@@ -27,7 +27,7 @@ async function request<T>(path: string, body?: object, method = body ? 'POST' : 
 export async function requestPasswordReset(email: string) {
   await request('/auth/forgot-password', { email });
 }
-setBaseUrl('https://tick3t.club');
+setBaseUrl(API, '/api');
 async function getAccessToken() {
   const current = tokens;
   if (!current) return null;
@@ -45,6 +45,16 @@ setAuthTokenGetter(getAccessToken);
 export async function authenticatedRequest<T>(path: string, body?: object, method?: string): Promise<T> {
   if (!(await getAccessToken()) || !tokens) throw new Error('Sign in first');
   return request<T>(path, body, method);
+}
+
+export async function uploadProfileBanner(body: FormData) {
+  const token = await getAccessToken();
+  if (!token) throw new Error('Sign in first');
+  const response = await fetch(API + '/users/me/banner', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, body,
+  });
+  if (!response.ok) throw new Error('Could not upload the profile banner');
+  return response.json() as Promise<{ bannerUrl: string }>;
 }
 
 export function authenticatedGet<T>(path: string): Promise<T> {

@@ -1,202 +1,23 @@
+import { useAccountList, type ListState } from './useAccountList';
+import { collectListings, type ListingPage } from './marketplaceData';
+import { categoryLabel } from '@/context/eventCategories';
 import { TICK3T_API_URL } from '@/constants/api';
+import { Alert, Platform } from "react-native";
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { useAuth, authenticatedGet, authenticatedRequest } from './AuthContext';
-import DeviceStorage from '@react-native-async-storage/async-storage';
-import { Event, PurchasedTicket, User, AppNotification, NotifPrefs, NotificationType } from '@/types';
-import { DEFAULT_NOTIF_PREFS, getUnreadNotificationCount, restoreNotifPrefs } from './notificationUtils';
-import {
-  calculateBalanceAfterWithdrawal,
-  calculateResaleProceeds,
-  canResellVaultCategory,
-  normalizeVaultCategory,
-  prepareVaultHydration,
-} from './vaultUtils';
+import { useAuth, authenticatedGet, authenticatedRequest, uploadProfileBanner } from './AuthContext';
+import { useNotificationInbox } from './useNotificationInbox';
+import { Event, PurchasedTicket, User, AppNotification, NotifPrefs } from '@/types';
+import { DEFAULT_NOTIF_PREFS } from './notificationUtils';
+import { clearCheckoutKey, durableCheckoutKey } from '@/components/retailCheckoutKey';
 
-const TICKETS_KEY = 'tick3t.vault.tickets';
-const VAULT_SEED_MIGRATION_KEY = 'tick3t.vault.seedMigration.v1';
-const USER_KEY = 'tick3t.mock-auth.user';
-const MARKETPLACE_KEY = 'tick3t.marketplace.listings';
-const LISTED_IDS_KEY = 'tick3t.marketplace.listed-ids';
-const FOLLOWING_KEY = 'tick3t.following.organizers';
-const SOCIALS_KEY = 'tick3t.connected.socials';
-const WAITLIST_KEY = 'tick3t.waitlist.events';
-const WATCHLIST_KEY = 'tick3t.watchlist.events';
-const POOL_KEY = 'tick3t.pool.events';
-const PRIMARY_SOCIAL_KEY = 'tick3t.primary.social';
-const NOTIF_READ_KEY = 'tick3t.notifications.readIds';
-const NOTIF_PREFS_KEY = 'tick3t.notifications.prefs';
-const NOTIF_DISMISSED_KEY = 'tick3t.notifications.dismissedIds';
-const RESALE_BALANCE_KEY = 'tick3t.vault.resaleBalance';
 
-// Seeded proceeds correspond to the completed $420 resale notification below.
-const INITIAL_RESALE_BALANCE = 399;
 
-// Seed notifications — always shown; read state persisted separately
-const SEED_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'n1', type: 'event_reminder',
-    title: 'Bass Drop Festival starts tonight! 🎵',
-    body: 'Your ticket is ready. Doors open at 9:00 PM at Miami Beach Arena — have a great night!',
-    timestamp: '2026-08-15T08:00:00.000Z', read: false, deepLink: '/event/1',
-  },
-  {
-    id: 'n2', type: 'saved_almost_sold_out',
-    title: 'Beach Party Sunset is almost gone',
-    body: 'Only 50 tickets remaining for Beach Party Sunset, an event you saved. Grab yours now.',
-    timestamp: '2026-08-15T05:00:00.000Z', read: false, deepLink: '/event/5',
-  },
-  {
-    id: 'n3', type: 'offer_received',
-    title: 'New offer on your VIP listing',
-    body: 'Someone offered $220 for your VIP ticket to Bass Drop Festival 2026.',
-    timestamp: '2026-08-14T10:00:00.000Z', read: false, deepLink: '/(tabs)/marketplace',
-  },
-  {
-    id: 'n4', type: 'listing_sold',
-    title: 'Your ticket sold for $420 🎉',
-    body: 'Your Fashion Week Gala General ticket was sold. Funds released after the event.',
-    timestamp: '2026-08-13T14:30:00.000Z', read: true, deepLink: '/(tabs)/vault',
-  },
-  {
-    id: 'n5', type: 'transfer_received',
-    title: 'Ticket received from Alex Chen',
-    body: 'Alex Chen transferred a Gaming Championship General ticket to your vault.',
-    timestamp: '2026-08-12T09:15:00.000Z', read: true, deepLink: '/(tabs)/vault',
-  },
-  {
-    id: 'n6', type: 'event_reminder',
-    title: 'Tech Innovation Summit in 2 weeks',
-    body: "Don't forget — Tech Innovation Summit is on Aug 29. Check in online to skip the queue.",
-    timestamp: '2026-08-11T08:00:00.000Z', read: true, deepLink: '/event/3',
-  },
-  {
-    id: 'n7', type: 'offer_received',
-    title: 'Offer on your Digital Art Rave listing',
-    body: 'You received a $95 offer for your General Admission ticket to Digital Art Rave.',
-    timestamp: '2026-08-10T16:45:00.000Z', read: true, deepLink: '/(tabs)/marketplace',
-  },
-  {
-    id: 'n8', type: 'saved_almost_sold_out',
-    title: 'Fashion Week Gala: only 25 spots left',
-    body: 'This exclusive event you saved is nearly sold out. Only 25 tickets remain.',
-    timestamp: '2026-08-09T11:00:00.000Z', read: true, deepLink: '/event/6',
-  },
-];
-
-// Waitlist seed counts (pre-populated so social proof is immediate)
-const MOCK_WAITLIST_COUNTS: Record<string, number> = { '2': 287 };
-
-// Pool seed data per event: how many people have committed before the user joins
-const MOCK_POOL_DATA: Record<string, { target: number; raised: number; contributors: number }> = {
-  '2': { target: 50, raised: 32, contributors: 32 },
-};
-
-export interface SocialFriend {
-  id: string; name: string; handle: string; initials: string; color: string; attendingEventIds: string[];
-  socials: { platform: 'instagram' | 'twitter'; handle: string }[];
-}
-export const MOCK_SOCIAL_FRIENDS: SocialFriend[] = [
-  { id: 'f1', name: 'Alex Chen',  handle: '@alex_raves',  initials: 'AC', color: '#6366F1', attendingEventIds: ['1', '4'], socials: [{ platform: 'instagram', handle: 'alex.raves' }, { platform: 'twitter', handle: 'alex_raves' }] },
-  { id: 'f2', name: 'Priya R.',   handle: '@priya_vibes', initials: 'PR', color: '#EC4899', attendingEventIds: ['2', '5'], socials: [{ platform: 'instagram', handle: 'priya_vibes' }] },
-  { id: 'f3', name: 'Marcus L.',  handle: '@marcusparty', initials: 'ML', color: '#06B6D4', attendingEventIds: ['3', '4'], socials: [{ platform: 'twitter', handle: 'marcusparty' }] },
-  { id: 'f4', name: 'Sasha M.',   handle: '@sasham',      initials: 'SM', color: '#22C55E', attendingEventIds: ['1', '6'], socials: [{ platform: 'instagram', handle: 'sasha.m_official' }, { platform: 'twitter', handle: 'sasham' }] },
-  { id: 'f5', name: 'Jordan K.',  handle: '@jk_out',      initials: 'JK', color: '#F59E0B', attendingEventIds: ['5'],      socials: [{ platform: 'instagram', handle: 'jordan.k.out' }] },
-];
-
-// ── Organizer metadata ────────────────────────────────────────────────────────
-
-export interface OrganizerMeta {
-  id: string;
-  name: string;
-  bio: string;
-  color: string;
-  eventCount: number;
-  followerCount: number;
-  mutuals: { instagram: string[]; twitter: string[] };
-}
-
-export const MOCK_ORGANIZERS: Record<string, OrganizerMeta> = {
-  'Bass Events Miami': {
-    id: 'bass-events-miami',
-    name: 'Bass Events Miami',
-    bio: "Miami's premier electronic music collective, running sell-out raves and festivals since 2018.",
-    color: '#6366F1',
-    eventCount: 12,
-    followerCount: 4800,
-    mutuals: {
-      instagram: ['@dj_miami_life', '@bass_addict', '@neon_rave_sg'],
-      twitter: ['@edm_world', '@miami_nights'],
-    },
-  },
-  'Neon Collective': {
-    id: 'neon-collective',
-    name: 'Neon Collective',
-    bio: 'Independent art & culture producers bringing immersive gallery experiences to unconventional spaces.',
-    color: '#EC4899',
-    eventCount: 7,
-    followerCount: 2100,
-    mutuals: {
-      instagram: ['@art_gallery_sg', '@culture_hopper'],
-      twitter: ['@artsy_tweets'],
-    },
-  },
-  'TechSV Events': {
-    id: 'techsv-events',
-    name: 'TechSV Events',
-    bio: "Silicon Valley's go-to event organizer for founders, engineers, and investors.",
-    color: '#06B6D4',
-    eventCount: 19,
-    followerCount: 6300,
-    mutuals: {
-      instagram: ['@startup_grind', '@vc_insider', '@techfounder_sg'],
-      twitter: ['@techcrunch_fan', '@yc_alumni', '@founders_daily'],
-    },
-  },
-  'GameLA Productions': {
-    id: 'gamela-productions',
-    name: 'GameLA Productions',
-    bio: "LA's biggest esports and gaming tournament organizer.",
-    color: '#22C55E',
-    eventCount: 8,
-    followerCount: 3700,
-    mutuals: {
-      instagram: ['@esports_daily', '@gamedev_life'],
-      twitter: ['@twitch_top', '@esports_central', '@lol_pro_scene'],
-    },
-  },
-  'Pacific Social': {
-    id: 'pacific-social',
-    name: 'Pacific Social',
-    bio: 'Curating the best beach parties and sunset sessions up and down the California coast.',
-    color: '#F59E0B',
-    eventCount: 15,
-    followerCount: 5200,
-    mutuals: {
-      instagram: ['@cali_vibes', '@beach_party_sg', '@sunset_sessions'],
-      twitter: ['@surf_culture', '@cali_events'],
-    },
-  },
-  'NYFW Collective': {
-    id: 'nyfw-collective',
-    name: 'NYFW Collective',
-    bio: "New York's fashion week experts — runway, retail, and after-party all in one package.",
-    color: '#A78BFA',
-    eventCount: 6,
-    followerCount: 8100,
-    mutuals: {
-      instagram: ['@fashion_week_sg', '@runway_daily', '@style_insider', '@mode_mag'],
-      twitter: ['@vogue_updates', '@nyfw_live'],
-    },
-  },
-};
-
-// ── Types ────────────────────────────────────────────────────────────────────
-
-export type EventCategory =
-  | 'Music Festival' | 'Art & Culture' | 'Tech & Networking'
-  | 'Gaming' | 'Beach Party' | 'Fashion' | 'Username';
+export type EventCategory = import('./eventCategories').CatalogCategory | 'Username';
 
 export type MarketplaceListing = {
+  expiresAt?: string | null;
+  eventStartsAt?: string | null;
+  createdAt?: string;
   id: string;
   eventId: string;
   eventTitle: string;
@@ -209,9 +30,12 @@ export type MarketplaceListing = {
   tierName: string;
   originalPrice: number;
   resalePrice: number;
+  resaleEstimate?: { platformFeeAmount: number; recipientAmount: number } | null;
+  currency?: string;
+  sandboxResaleEligible?: boolean;
   seller: string;
   sellerVerified: boolean;
-  sellerRating?: number;
+  sellerId?: string;
   quantity: number;
   listed: string;
   timeLeft?: string;
@@ -224,339 +48,77 @@ export type MarketplaceListing = {
   vaultAsset?: Pick<PurchasedTicket, 'description' | 'issuer' | 'expiresAt' | 'serialNumber' | 'isNFT' | 'keyCode'>;
 };
 
-// ── Mock data ─────────────────────────────────────────────────────────────────
-
-const MOCK_EVENTS: Event[] = [
-  {
-    id: '1',
-    title: 'Bass Drop Festival 2026',
-    date: 'August 15, 2026',
-    time: '9:00 PM',
-    location: 'Miami Beach Arena',
-    fullAddress: '1901 Biscayne Blvd, Miami, FL 33132',
-    price: 89,
-    image: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=800&h=500&fit=crop',
-    attendees: 2500,
-    category: 'Music Festival',
-    available: 150,
-    total: 500,
-    featured: true,
-    description: "Get ready for the ultimate electronic music experience! Bass Drop Festival brings together the hottest DJs and producers for a night of non-stop dancing under the Miami stars.\n\nFeaturing Skrillex, Diplo, Marshmello and many more. This isn't just a concert — it's a full sensory experience with cutting-edge visuals, interactive art installations, and the best sound system on the East Coast.",
-    organizer: 'Bass Events Miami',
-    isVerifiedOrganizer: true,
-    tags: ['Electronic', 'Dance', 'Festival', 'Miami'],
-    amenities: ['Food Trucks', 'Premium Bar', 'Valet Parking', 'Free WiFi', '24/7 Security'],
-    tiers: [
-      { id: 'general', name: 'General Admission', price: 89, perks: ['Event access', 'Standing area', 'Free water'] },
-      { id: 'vip', name: 'VIP', price: 189, perks: ['Priority entry', 'VIP lounge access', 'Complimentary drink', 'Dedicated restrooms'] },
-      { id: 'backstage', name: 'Backstage Pass', price: 349, perks: ['All VIP perks', 'Meet & greet with artists', 'Backstage access', 'Exclusive merch bundle'] },
-    ],
-  },
-  {
-    id: '2',
-    title: 'Digital Art Rave',
-    date: 'August 16, 2026',
-    time: '10:00 PM',
-    location: 'Brooklyn Warehouse, NYC',
-    fullAddress: '325 Kent Ave, Brooklyn, NY 11249',
-    price: 48,
-    image: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=800&h=500&fit=crop',
-    attendees: 800,
-    category: 'Art & Culture',
-    available: 0,
-    total: 200,
-    description: 'A unique fusion of digital art and underground music. Experience immersive projections and live visual art sets by renowned digital artists alongside curated electronic beats.\n\nThis sold-out event has become the talk of NYC art and nightlife circles.',
-    organizer: 'Neon Collective',
-    isVerifiedOrganizer: true,
-    tags: ['Digital Art', 'Immersive', 'Electronic', 'NYC'],
-    amenities: ['Art Installations', 'Full Bar', 'Coat Check', 'Photo Ops'],
-    tiers: [
-      { id: 'general', name: 'General Admission', price: 48, perks: ['Event access', 'Art installations'] },
-    ],
-  },
-  {
-    id: '3',
-    title: 'Tech Innovation Summit',
-    date: 'August 29, 2026',
-    time: '9:00 AM',
-    location: 'Silicon Valley Convention Center',
-    fullAddress: '150 W San Carlos St, San Jose, CA 95113',
-    price: 240,
-    image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=800&h=500&fit=crop',
-    attendees: 1200,
-    category: 'Tech & Networking',
-    available: 300,
-    total: 400,
-    description: 'The premier tech conference bringing together founders, investors, and engineers. Three stages of keynotes, panels, and workshops covering AI, Web3, and the future of software.\n\nNetwork with 1,200+ tech professionals, attend masterclasses, and connect with top-tier investors.',
-    organizer: 'TechSV Events',
-    isVerifiedOrganizer: true,
-    tags: ['AI', 'Web3', 'Startups', 'Networking'],
-    amenities: ['Catered Lunch', 'Networking Lounge', 'Wi-Fi', 'Workshop Rooms', 'Investor Meetups'],
-    tiers: [
-      { id: 'general', name: 'General Admission', price: 240, perks: ['All keynotes', 'Networking access', 'Lunch included'] },
-      { id: 'vip', name: 'VIP', price: 480, perks: ['Premium seating', 'Investor dinner', 'Speaker meet & greet', 'All workshops'] },
-    ],
-  },
-  {
-    id: '4',
-    title: 'Gaming Championship',
-    date: 'September 12, 2026',
-    time: '2:00 PM',
-    location: 'Los Angeles Arena',
-    fullAddress: '1111 S Figueroa St, Los Angeles, CA 90015',
-    price: 72,
-    image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&h=500&fit=crop',
-    attendees: 5000,
-    category: 'Gaming',
-    available: 800,
-    total: 1000,
-    description: 'The biggest esports event on the West Coast. Watch the top teams battle it out across multiple titles — FPS, MOBA, and fighting games — with a $500K prize pool on the line.\n\nLive commentary, cosplay contest, merch booths, and gaming setups to try yourself.',
-    organizer: 'GameLA Productions',
-    isVerifiedOrganizer: false,
-    tags: ['Esports', 'FPS', 'MOBA', 'Competition'],
-    amenities: ['Gaming Zones', 'Food Court', 'Merch Stands', 'Cosplay Contest', 'Live Commentary'],
-    tiers: [
-      { id: 'general', name: 'General Admission', price: 72, perks: ['Event access', 'Viewing areas', 'Gaming zones'] },
-      { id: 'vip', name: 'VIP', price: 149, perks: ['Front-row seating', 'Player meet & greet', 'Exclusive merch', 'Gaming room access'] },
-    ],
-  },
-  {
-    id: '5',
-    title: 'Beach Party Sunset',
-    date: 'September 27, 2026',
-    time: '6:00 PM',
-    location: 'Malibu Beach Club',
-    fullAddress: '22878 Pacific Coast Hwy, Malibu, CA 90265',
-    price: 60,
-    image: 'https://images.unsplash.com/photo-1544551763-46a013bb70d5?w=800&h=500&fit=crop',
-    attendees: 300,
-    category: 'Beach Party',
-    available: 50,
-    total: 150,
-    description: 'Welcome the California summer with a legendary beachside celebration. Sunset cocktails, live DJ sets, fire dancers, and the best views in Malibu.\n\nOnly 150 spots available — this is an intimate, curated experience.',
-    organizer: 'Pacific Social',
-    isVerifiedOrganizer: true,
-    tags: ['Beach', 'Sunset', 'DJ', 'Malibu'],
-    amenities: ['Open Bar', 'Fire Show', 'Beach Access', 'Photo Booth', 'Catering'],
-    tiers: [
-      { id: 'general', name: 'General', price: 60, perks: ['Event access', 'Welcome drink', 'Beach access'] },
-      { id: 'vip', name: 'VIP Cabana', price: 120, perks: ['Private cabana', 'Bottle service', 'Priority access', 'Towel & amenity kit'] },
-    ],
-  },
-  {
-    id: '6',
-    title: 'Fashion Week Gala',
-    date: 'October 18, 2026',
-    time: '8:00 PM',
-    location: 'Manhattan Design Center',
-    fullAddress: '315 Hudson St, New York, NY 10013',
-    price: 360,
-    image: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=800&h=500&fit=crop',
-    attendees: 600,
-    category: 'Fashion',
-    available: 25,
-    total: 100,
-    description: 'The most exclusive fashion event of the season. Runway shows from emerging and established designers, a curated art exhibition, and a black-tie dinner reception.\n\nA celebration of style, creativity, and innovation attended by industry icons.',
-    organizer: 'NYFW Collective',
-    isVerifiedOrganizer: true,
-    tags: ['Fashion', 'Runway', 'Black Tie', 'NYC'],
-    amenities: ['Black-tie Dinner', 'Open Bar', 'Gift Bag', 'Valet Parking', 'Press Lounge'],
-    tiers: [
-      { id: 'general', name: 'General', price: 360, perks: ['Runway access', 'Exhibition', 'Dinner'] },
-      { id: 'vip', name: 'VIP Table', price: 750, perks: ['Front-row seats', 'Private table', 'Designer meet & greet', 'Gift bag', 'Press room access'] },
-    ],
-  },
-];
-
-export const INITIAL_MARKETPLACE: MarketplaceListing[] = [
-  { id: 'm1', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'September 16, 2026', eventTime: '8:00 PM', eventLocation: 'Brooklyn Warehouse, NYC', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 110, seller: 'alex_nyc', sellerVerified: true, sellerRating: 4.9, quantity: 1, listed: '2 hours ago', timeLeft: '18 days', views: 284, ticketsSold: 42, totalTickets: 60, description: 'Immersive projections, digital installations, and underground electronic music in Brooklyn.' },
-  { id: 'm2', eventId: '2', eventTitle: 'Digital Art Rave', eventDate: 'September 16, 2026', eventTime: '8:00 PM', eventLocation: 'Brooklyn Warehouse, NYC', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', eventCategory: 'Art & Culture', tierName: 'General Admission', originalPrice: 48, resalePrice: 95, seller: 'nft_collector', sellerVerified: false, sellerRating: 4.6, quantity: 2, listed: '5 hours ago', timeLeft: '18 days', views: 197, ticketsSold: 39, totalTickets: 60, description: 'Two general admission tickets for a sold-out night of immersive digital art and music.' },
-  { id: 'm3', eventId: '1', eventTitle: 'Bass Drop Festival 2026', eventDate: 'September 15, 2026', eventTime: '9:00 PM', eventLocation: 'Miami Beach Arena', city: 'Miami', eventImage: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=400&h=300&fit=crop', eventCategory: 'Music Festival', tierName: 'VIP', originalPrice: 189, resalePrice: 220, seller: 'miami_party', sellerVerified: true, sellerRating: 4.8, quantity: 1, listed: '1 day ago', timeLeft: '17 days', views: 521, ticketsSold: 350, totalTickets: 500, description: 'VIP access to Miami’s biggest electronic music night with premium viewing and lounge access.' },
-  { id: 'm4', eventId: '6', eventTitle: 'Fashion Week Gala', eventDate: 'October 18, 2026', eventTime: '7:30 PM', eventLocation: 'Manhattan Design Center', city: 'New York', eventImage: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=400&h=300&fit=crop', eventCategory: 'Fashion', tierName: 'General', originalPrice: 360, resalePrice: 420, seller: 'style_trader', sellerVerified: true, sellerRating: 5, quantity: 1, listed: '3 days ago', timeLeft: '50 days', views: 308, ticketsSold: 118, totalTickets: 180, description: 'Runway access, curated exhibition entry, and admission to the season’s closing gala.' },
-];
-
-const INITIAL_VAULT_ITEMS: PurchasedTicket[] = [
-  {
-    id: 'vault-ticket-1',
-    eventId: '5',
-    eventTitle: 'Beach Party Sunset',
-    eventDate: 'September 27, 2026',
-    eventTime: '6:00 PM',
-    eventLocation: 'Malibu Beach Club',
-    eventImage: 'https://images.unsplash.com/photo-1544551763-46a013bb70d5?w=800&h=500&fit=crop',
-    tierName: 'VIP Cabana',
-    tierPrice: 120,
-    quantity: 1,
-    totalPaid: 120,
-    purchasedAt: '2026-08-10T16:00:00.000Z',
-    keyCode: 'T3-BEACH26-5',
-    holderName: 'Guest User',
-    status: 'upcoming',
-    isNFT: true,
-    category: 'concert',
-    issuer: 'Pacific Social',
-    serialNumber: 'T3-000051',
-  },
-  {
-    id: 'vault-membership-1',
-    eventId: '',
-    eventTitle: 'Vouch Insider Club',
-    eventDate: 'Active membership',
-    eventTime: '',
-    eventLocation: 'Tick3t Community',
-    eventImage: 'https://images.unsplash.com/photo-1517457373958-b7bdd4587205?w=800&h=500&fit=crop',
-    tierName: 'Insider',
-    tierPrice: 0,
-    quantity: 1,
-    totalPaid: 0,
-    purchasedAt: '2026-01-12T10:00:00.000Z',
-    keyCode: 'MEM-INSIDER-26',
-    holderName: 'Guest User',
-    status: 'upcoming',
-    isNFT: true,
-    category: 'membership',
-    description: 'Priority access, member-only drops, and early event tickets.',
-    issuer: 'Tick3t Community',
-    expiresAt: 'December 31, 2026',
-    serialNumber: 'MEM-1042',
-  },
-  {
-    id: 'vault-course-1',
-    eventId: '',
-    eventTitle: 'Blockchain Fundamentals',
-    eventDate: 'Issued June 18, 2026',
-    eventTime: '',
-    eventLocation: 'Tick3t Academy',
-    eventImage: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&h=500&fit=crop',
-    tierName: 'Course Credential',
-    tierPrice: 0,
-    quantity: 1,
-    totalPaid: 0,
-    purchasedAt: '2026-06-18T10:00:00.000Z',
-    keyCode: 'CRD-BLOCK-2618',
-    holderName: 'Guest User',
-    status: 'past',
-    isNFT: true,
-    category: 'course',
-    description: 'Verified completion credential for Blockchain Fundamentals.',
-    issuer: 'Tick3t Academy',
-    serialNumber: 'CRD-7821',
-  },
-  {
-    id: 'vault-giftcard-1',
-    eventId: '',
-    eventTitle: 'Tick3t Gift Card',
-    eventDate: 'Balance available',
-    eventTime: '',
-    eventLocation: 'Use on any Tick3t event',
-    eventImage: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=800&h=500&fit=crop',
-    tierName: '$50 Gift Card',
-    tierPrice: 50,
-    quantity: 1,
-    totalPaid: 50,
-    purchasedAt: '2026-07-04T10:00:00.000Z',
-    keyCode: 'GIFT-50-T3-26',
-    holderName: 'Guest User',
-    status: 'upcoming',
-    isNFT: true,
-    category: 'giftcard',
-    description: 'A $50 credit toward any ticket on Tick3t.',
-    issuer: 'Tick3t',
-    expiresAt: 'July 4, 2028',
-    serialNumber: 'GC-5026',
-  },
-  {
-    id: 'vault-badge-1',
-    eventId: '',
-    eventTitle: 'Early Adopter',
-    eventDate: 'Earned August 1, 2026',
-    eventTime: '',
-    eventLocation: 'Tick3t Community',
-    eventImage: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&h=500&fit=crop',
-    tierName: 'Attendance Badge',
-    tierPrice: 0,
-    quantity: 1,
-    totalPaid: 0,
-    purchasedAt: '2026-08-01T10:00:00.000Z',
-    keyCode: 'BADGE-EARLY-26',
-    holderName: 'Guest User',
-    status: 'past',
-    isNFT: true,
-    category: 'badge',
-    description: 'Recognized for being one of the first Tick3t community members.',
-    issuer: 'Tick3t Community',
-    serialNumber: 'BADGE-0098',
-  },
-  {
-    id: 'vault-username-1',
-    eventId: '',
-    eventTitle: '@tick3t_early',
-    eventDate: 'Registered username',
-    eventTime: '',
-    eventLocation: 'Tick3t Identity',
-    eventImage: 'https://images.unsplash.com/photo-1556761175-b413da4baf72?w=800&h=500&fit=crop',
-    tierName: 'Username',
-    tierPrice: 25,
-    quantity: 1,
-    totalPaid: 25,
-    purchasedAt: '2026-02-20T10:00:00.000Z',
-    keyCode: 'NAME-T3-EARLY',
-    holderName: 'Guest User',
-    status: 'upcoming',
-    isNFT: true,
-    category: 'username',
-    description: 'Your unique Tick3t identity, held in your Vault.',
-    issuer: 'Tick3t Identity',
-    serialNumber: 'NAME-1204',
-  },
-];
+type PayoutReceipt = {
+  id: string; currency: string; amount: string; status: string; requestedAt: string; requestKey: string | null;
+};
+type Balance = { requestKey: string; available: number; earned: number; pending: number; currency: string };
 
 // ── Context interface ─────────────────────────────────────────────────────────
 
+type Organizer = { id: string; name: string | null; verified: boolean; followerCount: number };
+
 interface AppContextValue {
   events: Event[];
+  discoveryStatus: 'loading' | 'ready' | 'error';
+  retryDiscovery: () => void;
   tickets: PurchasedTicket[];
   user: User | null;
   marketplace: MarketplaceListing[];
+  marketplaceStatus: 'loading' | 'ready' | 'error';
   listedTicketIds: Set<string>;
   followedOrganizers: Set<string>;
+  organizers: Organizer[];
+  followState: ListState;
+  savedState: ListState;
+  waitlistState: ListState;
+  profileStatus: 'loading' | 'ready' | 'error';
+  reloadProfile: () => void;
+  socialBusy: boolean;
   connectedSocials: Record<string, string>;
   primarySocial: string | null;
   setPrimarySocial: (platform: string | null) => void;
   joinedWaitlist: Set<string>;
   watchlist: Set<string>;
-  joinedPools: Set<string>;
-  connectSocial: (platform: string, handle: string) => void;
+  connectSocial: (platform: string, handle: string) => Promise<void>;
   disconnectSocial: (platform: string) => void;
-  toggleWaitlist: (eventId: string) => void;
-  toggleWatchlist: (eventId: string) => void;
-  joinPool: (eventId: string) => void;
-  getWaitlistCount: (eventId: string) => number;
-  getPoolData: (eventId: string) => { target: number; raised: number; contributors: number };
+  toggleWaitlist: (eventId: string) => Promise<void>;
+  toggleWatchlist: (eventId: string) => Promise<void>;
+  getWaitlistCount: (eventId: string) => number | undefined;
+  refreshVault: () => Promise<void>;
   purchaseTicket: (event: Event, tierId: string, quantity: number) => Promise<PurchasedTicket>;
-  purchaseMarketplaceTicket: (listing: MarketplaceListing) => Promise<PurchasedTicket>;
+  refreshMarketplace: () => void;
+  syncMarketplace: () => void;
+  vaultFailed: boolean;
   getTicketById: (id: string) => PurchasedTicket | undefined;
   getEventById: (id: string) => Event | undefined;
-  getOrganizerEvents: (organizerName: string) => Event[];
-  updateUser: (u: Partial<User>) => void;
+  getOrganizerEvents: (organizerId: string) => Event[];
+  updateUser: (u: Partial<User>) => Promise<void>;
+  updateBanner: (file: { uri: string; mimeType?: string; fileName?: string | null } | null) => Promise<void>;
   addMarketplaceListing: (ticket: PurchasedTicket, resalePrice: number) => Promise<void>;
   cancelListing: (listingId: string) => Promise<void>;
-  completeMarketplaceSale: (listingId: string) => Promise<number>;
   transferTicket: (ticketId: string, recipientEmail: string) => Promise<void>;
-  toggleFollowOrganizer: (organizerName: string) => void;
+  toggleFollowOrganizer: (organizerId: string) => Promise<void>;
   // Notifications
   notifications: AppNotification[];
   unreadCount: number;
   markAllRead: () => void;
   markNotifRead: (id: string) => void;
-  dismissNotif: (id: string) => void;
-  dismissAllNotifs: () => void;
+  dismissNotifications: (ids: string[]) => void;
+  notificationStatus: 'loading' | 'ready' | 'error';
+  moreNotifications: boolean;
+  loadOlderNotifications: () => void;
+  refreshNotifications: () => void;
   notifPrefs: NotifPrefs;
   setNotifPrefs: (prefs: Partial<NotifPrefs>) => void;
   setPendingDismissedIds: (ids: Set<string>) => void;
   resaleBalance: number;
   vaultBalanceHydrated: boolean;
-  withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<void>;
+  balanceFailed: boolean;
+  refreshBalance: () => void;
+  earned: number | undefined;
+  pending: number | undefined;
+  recentPayouts: PayoutReceipt[];
+  withdrawResaleFunds: (amount: number, payoutDetails: string) => Promise<PayoutReceipt>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -570,49 +132,73 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 }
 
 function AccountAppProvider({ children, identity }: { children: React.ReactNode; identity: ReturnType<typeof useAuth>['user'] }) {
-  const prefix = 'tick3t.scoped.v1.' + (identity ? 'account.' + encodeURIComponent(identity.id) : 'guest') + '.';
-  const AsyncStorage = React.useMemo(() => ({
-    getItem: (key: string) => DeviceStorage.getItem(prefix + key),
-    setItem: (key: string, value: string) => DeviceStorage.setItem(prefix + key, value),
-    multiSet: (pairs: [string,string][]) => DeviceStorage.multiSet(pairs.map(([key,value]) => [prefix+key,value] as [string,string])),
-  }), [prefix]);
+  const inbox = useNotificationInbox(identity?.id);
+  const [discoveryStatus, setDiscoveryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [discoveryRevision, setDiscoveryRevision] = useState(0);
   const [events, setEvents] = useState<Event[]>([]);
   useEffect(() => {
     const controller = new AbortController();
+    setDiscoveryStatus('loading');
     async function loadEvents() {
       const all: Event[] = [];
-      const categories: Record<string, Event['category']> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
       for (let page=1; ;page++) {
         const response = await fetch(TICK3T_API_URL + '/events?limit=100&page='+page, {signal:controller.signal});
         if (!response.ok) throw new Error('Event discovery unavailable');
         const result = await response.json() as {events: Array<Omit<Partial<Event>,'category'> & {id:string; title:string; category:string}>; pagination:{totalPages:number}};
         for (const row of result.events) {
-          all.push({...row, category:categories[row.category] ?? 'All', date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
+          all.push({...row, category:categoryLabel(row.category), date:row.date ?? '',time:row.time ?? '',location:row.location ?? '',fullAddress:row.fullAddress ?? '',image:row.image ?? '',description:row.description ?? '',organizer:row.organizer ?? '',isVerifiedOrganizer:!!row.isVerifiedOrganizer,price:Number(row.price ?? 0),attendees:Number(row.attendees ?? 0),available:Number(row.available ?? 0),total:Number(row.total ?? 0),tags:row.tags ?? [],amenities:row.amenities ?? [],tiers:(row.tiers ?? []).map(t=>({...t,price:Number(t.price)}))});
         }
         if (page >= result.pagination.totalPages) break;
       }
-      if (!controller.signal.aborted) setEvents(all);
+      if (!controller.signal.aborted) {
+        setEvents(all);
+        setDiscoveryStatus('ready');
+      }
     }
-    loadEvents().catch(() => { if (!controller.signal.aborted) setEvents([]); });
+    loadEvents().catch(() => { if (!controller.signal.aborted) setDiscoveryStatus('error'); });
     return () => controller.abort();
-  }, []);
+  }, [discoveryRevision]);
   const [tickets, setTickets] = useState<PurchasedTicket[]>([]);
-  const [marketplace, setMarketplace] = useState<MarketplaceListing[]>([]);
+  const [balanceRevision, setBalanceRevision] = useState(0);
+  const [marketSnapshot, setMarketSnapshot] = useState<{
+    owner?: string; revision: number; status: 'ready' | 'error'; rows: MarketplaceListing[]; ids: Set<string>;
+  }>();
+  const [marketSync, setMarketSync] = useState(0);
+  const syncMarketplace = useCallback(() => setMarketSync(current => current + 1), []);
+  const [vaultFailed, setVaultFailed] = useState(false);
+  const vaultRequest = React.useRef(0);
   const [marketplaceRevision, setMarketplaceRevision] = useState(0);
-  const [listedTicketIds, setListedTicketIds] = useState<Set<string>>(new Set());
-  const [followedOrganizers, setFollowedOrganizers] = useState<Set<string>>(new Set());
+  const snapshot = marketSnapshot?.owner === identity?.id && marketSnapshot?.revision === marketplaceRevision
+    ? marketSnapshot : undefined;
+  const marketplaceStatus = snapshot?.status ?? 'loading';
+  const marketplace = snapshot?.rows ?? [];
+  const listedTicketIds = snapshot?.ids ?? new Set<string>();
+  const follows = useAccountList<Organizer>(identity?.id, '/users/me/following', row => !!row.id);
+  const saved = useAccountList<string>(identity?.id, '/users/me/saved-events', value => typeof value === 'string');
+  const waits = useAccountList<{ eventId: string }>(identity?.id, '/events/waitlist', row => !!row.eventId);
+  const organizers = follows.rows;
+  const followedOrganizers = new Set(organizers.map(organizer => organizer.id));
+  const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [profileAttempt, retryProfile] = useState(0);
+  const socialLock = React.useRef(false);
+  const [socialBusy, setSocialBusy] = useState(false);
+  const reloadProfile = useCallback(() => {
+    if (!socialLock.current) retryProfile(n => n + 1);
+  }, []);
   const [connectedSocials, setConnectedSocials] = useState<Record<string, string>>({});
   const [primarySocial, setPrimarySocialState] = useState<string | null>(null);
-  const [joinedWaitlist, setJoinedWaitlist] = useState<Set<string>>(new Set());
-  const [watchlist, setWatchlist] = useState<Set<string>>(new Set());
-  const [joinedPools, setJoinedPools] = useState<Set<string>>(new Set());
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(new Set());
+  const joinedWaitlist = new Set(waits.rows.map(row => row.eventId));
+  const watchlist = React.useMemo(() => new Set(saved.rows), [saved.rows]);
+  const [waitlistCounts, setWaitlistCounts] = useState<Record<string, number | undefined>>({});
   const [notifPrefs, setNotifPrefsState] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
-  // IDs optimistically hidden during the undo window in NotificationCenter
-  const [pendingDismissedIds, setPendingDismissedIds] = useState<Set<string>>(new Set());
-  const [resaleBalance, setResaleBalance] = useState(0);
-  const [vaultBalanceHydrated, setVaultBalanceHydrated] = useState(false);
+
+  const [balanceResult, setBalanceResult] = useState<{ revision: number; data?: Balance; payouts?: PayoutReceipt[] }>();
+  const payoutBusy = React.useRef(false);
+  const balance = balanceResult?.revision === balanceRevision ? balanceResult.data : undefined;
+  const balanceFailed = balanceResult?.revision === balanceRevision && !balance;
+  const vaultBalanceHydrated = Boolean(balance);
+  const resaleBalance = balance?.available ?? 0;
+  const refreshBalance = useCallback(() => setBalanceRevision(current => current + 1), []);
   const [user, setUser] = useState<User>({
     id: identity?.id ?? 'guest',
     name: identity?.name ?? 'Guest User',
@@ -621,287 +207,288 @@ function AccountAppProvider({ children, identity }: { children: React.ReactNode;
     isVerified: false,
   });
 
-  // Restore persisted state on mount
-  useEffect(() => {
-    let active = true;
-    if (identity) {
-      (async () => {
-        const owned: PurchasedTicket[] = [];
-        for (let page = 1; ; page++) {
-          const result = await authenticatedGet<{tickets: Array<Omit<Partial<PurchasedTicket>, 'status'> & {id:string; vaultStatus: PurchasedTicket['status']; status: string}>; pagination: {totalPages:number}}>('/tickets/vault?limit=100&page='+page);
-          for (const row of result.tickets) {
-            if (row.status === 'transferred') continue;
-            owned.push({...row, status:row.vaultStatus, quantity:1, totalPaid:0, keyCode:'', eventId:row.eventId ?? '', eventTitle:row.eventTitle ?? '', eventDate:row.eventDate ?? '', eventTime:row.eventTime ?? '', eventLocation:row.eventLocation ?? '', eventImage:row.eventImage ?? '', tierName:row.tierName ?? '', tierPrice:row.tierPrice ?? 0, purchasedAt:row.purchasedAt ?? '', holderName:row.holderName ?? '', isNFT:!!row.isNFT} as PurchasedTicket);
-          }
-          if (!active) return;
-          if (page >= result.pagination.totalPages) break;
-        }
-        if (active) setTickets(owned);
-      })().catch(() => { if (active) setTickets([]); });
+  const loadVault = useCallback(async () => {
+    const owned: PurchasedTicket[] = [];
+    for (let page = 1; ; page++) {
+      const result = await authenticatedGet<{
+        tickets: Array<Omit<Partial<PurchasedTicket>, 'status'> & {
+          id: string; vaultStatus: PurchasedTicket['status']; status: string; purchasePrice?: number;
+        }>;
+        pagination: { totalPages: number };
+      }>('/tickets/vault?limit=100&page=' + page);
+      for (const row of result.tickets) {
+        if (row.status === 'transferred') continue;
+        owned.push({
+          ...row, admissionStatus: row.status, status: row.vaultStatus, quantity: 1, totalPaid: row.purchasePrice ?? 0,
+          keyCode: '', eventId: row.eventId ?? '', eventTitle: row.eventTitle ?? '',
+          eventDate: row.eventDate ?? '', eventTime: row.eventTime ?? '', eventLocation: row.eventLocation ?? '',
+          eventImage: row.eventImage ?? '', tierName: row.tierName ?? '', tierPrice: row.tierPrice ?? 0,
+          purchasedAt: row.purchasedAt ?? '', holderName: row.holderName ?? '', isNFT: !!row.isNFT,
+        });
+      }
+      if (page >= result.pagination.totalPages) return owned;
     }
-    AsyncStorage.getItem(USER_KEY).then(raw => {
-      if (raw) { try { const cached = JSON.parse(raw); setUser(prev => ({...prev, ...cached, id: prev.id, email: prev.email, role: prev.role, isVerified: prev.isVerified})); } catch {} }
-    });
+  }, []);
+
+  const refreshVault = useCallback(async () => {
+    const request = ++vaultRequest.current;
+    try {
+      const rows = await loadVault();
+      if (request === vaultRequest.current) {
+        setTickets(rows);
+        setVaultFailed(false);
+      }
+    } catch (error) {
+      if (request === vaultRequest.current) setVaultFailed(true);
+      throw error;
+    }
+  }, [loadVault]);
+
+  useEffect(() => {
+    if (!identity) return;
+    void refreshVault().catch(() => {});
+  }, [identity?.id, refreshVault]);
+
+  useEffect(() => {
+    if (!identity) return;
+    let active = true;
+    setProfileStatus('loading');
+    authenticatedGet<{ profile?: {
+      displayName?: string; bannerUrl?: string; notificationPreferences?: Partial<NotifPrefs>;
+      socialHandles?: Record<string, string>; primarySocial?: string;
+    }; emailVerifiedAt?: string; role?: { role: string } }>('/users/me')
+      .then(account => {
+        if (!active) return;
+        if (!account.profile?.socialHandles) throw new Error('Profile unavailable');
+        setProfileStatus('ready');
+        setConnectedSocials(account.profile.socialHandles);
+        setPrimarySocialState(account.profile?.primarySocial ?? null);
+        setNotifPrefsState({ ...DEFAULT_NOTIF_PREFS, ...account.profile?.notificationPreferences });
+        setUser(current => ({
+          ...current, name: account.profile?.displayName || current.name, bannerImage: account.profile?.bannerUrl,
+          isVerified: !!account.emailVerifiedAt, role: account.role?.role === 'organizer' || account.role?.role === 'admin' ? account.role.role : 'user',
+        }));
+      }).catch(() => { if (active) setProfileStatus('error'); });
     return () => { active = false; };
-  }, [identity]);
+  }, [identity?.id, profileAttempt]);
+
+  useEffect(() => {
+    if (!identity) return;
+    let active = true;
+    authenticatedGet<{ balance: Balance; payouts: PayoutReceipt[] }>('/account/payouts')
+      .then(({ balance: data, payouts }) => {
+        if (!/^[a-f0-9]{64}$/.test(data.requestKey) || data.currency !== 'USD' ||
+            ![data.available, data.earned, data.pending].every(Number.isFinite) || !Array.isArray(payouts)) {
+          throw new Error('Invalid account balance');
+        }
+        if (active) setBalanceResult({ revision: balanceRevision, data, payouts });
+      })
+      .catch(() => { if (active) setBalanceResult({ revision: balanceRevision }); });
+    return () => { active = false; };
+  }, [identity?.id, balanceRevision]);
 
   useEffect(() => {
     const marketController = new AbortController();
     (async () => {
-      const listings: MarketplaceListing[] = [];
-      const ownIds = new Set<string>();
-      const categories: Record<string, EventCategory> = {music:'Music Festival',arts:'Art & Culture',tech:'Tech & Networking',business:'Tech & Networking',education:'Tech & Networking'};
-      for (let page=1; ;page++) {
-        const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page='+page,{signal:marketController.signal});
+      type Row = Omit<Partial<MarketplaceListing>, 'eventCategory'> & { id: string; eventCategory?: string; eventCity?: string };
+      const rows = await collectListings<Row>(async page => {
+        const response = await fetch(TICK3T_API_URL + '/marketplace?limit=100&page=' + page, { signal: marketController.signal });
         if (!response.ok) throw new Error('Marketplace unavailable');
-        const result = await response.json() as {listings: Array<Partial<MarketplaceListing> & {id:string; sellerId?:string; ticketId?:string}>; pagination:{totalPages:number}};
-        for (const row of result.listings) {
-          const own = !!identity && row.sellerId === identity.id;
-          if (own && row.ticketId) ownIds.add(row.ticketId);
-          listings.push({...row,eventId:row.eventId ?? '',eventTitle:row.eventTitle ?? '',eventDate:row.eventDate ?? '',eventLocation:row.eventLocation ?? '',eventImage:row.eventImage ?? '',eventCategory:categories[row.eventCategory ?? ''] ?? 'Art & Culture',tierName:row.tierName ?? '',originalPrice:Number(row.originalPrice ?? 0),resalePrice:Number(row.resalePrice ?? 0),seller:row.seller ?? '',sellerVerified:!!row.sellerVerified,quantity:row.quantity ?? 1,listed:row.listed ?? '',ticketId:own ? row.ticketId : undefined});
-        }
-        if (page >= result.pagination.totalPages) break;
-      }
-      if (!marketController.signal.aborted) {setMarketplace(listings);setListedTicketIds(ownIds);}
-    })().catch(() => {});
+        return response.json() as Promise<ListingPage<Row>>;
+      }, marketController.signal);
+      const ids = new Set<string>();
+      const listings = rows.map((row): MarketplaceListing => {
+        const own = !!identity && row.sellerId === identity.id;
+        if (own && row.ticketId) ids.add(row.ticketId);
+        if (!row.eventId || !row.eventTitle || !row.sellerId || row.resalePrice == null || row.originalPrice == null ||
+            !Number.isFinite(Number(row.resalePrice)) || !Number.isFinite(Number(row.originalPrice))) throw new Error('Incomplete listing');
+        return { ...row, eventId: row.eventId, eventTitle: row.eventTitle, eventDate: row.eventDate ?? '',
+          eventLocation: row.eventLocation ?? '', city: row.eventCity ?? undefined, eventImage: row.eventImage ?? '',
+          eventCategory: categoryLabel(row.eventCategory), tierName: row.tierName ?? '', originalPrice: Number(row.originalPrice),
+          resalePrice: Number(row.resalePrice), seller: row.seller || 'Seller', sellerVerified: row.sellerVerified === true,
+          quantity: row.quantity ?? 1, listed: row.listed ? new Date(row.listed).toLocaleDateString() : '',
+          ticketId: own ? row.ticketId : undefined };
+      });
+      if (!marketController.signal.aborted) setMarketSnapshot({ owner: identity?.id, revision: marketplaceRevision, status: 'ready', rows: listings, ids });
+    })().catch(() => {
+      if (!marketController.signal.aborted) setMarketSnapshot({ owner: identity?.id, revision: marketplaceRevision, status: 'error', rows: [], ids: new Set() });
+    });
     return () => marketController.abort();
-  }, [identity?.id, marketplaceRevision]);
+  }, [identity?.id, marketplaceRevision, marketSync]);
 
-  useEffect(() => {
-    AsyncStorage.getItem(FOLLOWING_KEY).then(raw => {
-      if (raw) {
-        try { setFollowedOrganizers(new Set(JSON.parse(raw))); } catch { /* ignore */ }
-      }
-    });
-    AsyncStorage.getItem(SOCIALS_KEY).then(raw => {
-      if (raw) { try { setConnectedSocials(JSON.parse(raw)); } catch { /* ignore */ } }
-    });
-    AsyncStorage.getItem(WAITLIST_KEY).then(raw => {
-      if (raw) { try { setJoinedWaitlist(new Set(JSON.parse(raw))); } catch { /* ignore */ } }
-    });
-    AsyncStorage.getItem(WATCHLIST_KEY).then(raw => {
-      if (raw) { try { setWatchlist(new Set(JSON.parse(raw))); } catch { /* ignore */ } }
-    });
-    AsyncStorage.getItem(POOL_KEY).then(raw => {
-      if (raw) { try { setJoinedPools(new Set(JSON.parse(raw))); } catch { /* ignore */ } }
-    });
-    AsyncStorage.getItem(PRIMARY_SOCIAL_KEY).then(raw => {
-      if (raw) { try { setPrimarySocialState(JSON.parse(raw)); } catch { /* ignore */ } }
-    });
-    // Restore notification dismissed + read state
-    AsyncStorage.getItem(NOTIF_DISMISSED_KEY).then(raw => {
-      if (raw) {
-        try {
-          const ids: string[] = JSON.parse(raw);
-          if (ids.length) {
-            const idSet = new Set(ids);
-            setDismissedNotifIds(idSet);
-            setNotifications(prev => prev.filter(n => !idSet.has(n.id)));
-          }
-        } catch { /* ignore */ }
-      }
-    });
-    AsyncStorage.getItem(NOTIF_READ_KEY).then(raw => {
-      if (raw) {
-        try {
-          const readIds: string[] = JSON.parse(raw);
-          if (readIds.length) {
-            setNotifications(prev => prev.map(n => readIds.includes(n.id) ? { ...n, read: true } : n));
-          }
-        } catch { /* ignore */ }
-      }
-    });
-    AsyncStorage.getItem(NOTIF_PREFS_KEY).then(raw => {
-      setNotifPrefsState(restoreNotifPrefs(raw));
-    });
-    AsyncStorage.getItem(RESALE_BALANCE_KEY).then(raw => {
-      if (raw !== null) {
-        const storedBalance = Number(raw);
-        if (Number.isFinite(storedBalance) && storedBalance >= 0) setResaleBalance(storedBalance);
-      }
-    }).finally(() => setVaultBalanceHydrated(true));
-  }, []);
+  const purchaseTicket = useCallback(async (event: Event, tierId: string, quantity: number) => {
+    if (!identity) throw new Error('Sign in first');
+    if (event.tiers.find(tier => tier.id === tierId)?.price !== 0) {
+      throw new Error('Paid checkout is currently unavailable for this event');
+    }
+    const scope = `free-ticket:${event.id}:${tierId}:${quantity}`;
+    const checkoutKey = await durableCheckoutKey(identity.id, scope);
+    const result = await authenticatedRequest<{ tickets: string[] }>(
+      '/events/' + encodeURIComponent(event.id) + '/claim', { ticketTierId: tierId, quantity, checkoutKey },
+    );
+    const owned = await loadVault();
+    vaultRequest.current++;
+    setVaultFailed(false);
+    setTickets(owned);
+    const ticket = owned.find(item => item.id === result.tickets[0]);
+    if (!ticket) throw new Error('Your ticket was issued. Open your Vault to retrieve it.');
+    await clearCheckoutKey(identity.id, scope).catch(() => {});
+    return ticket;
+  }, [identity?.id, loadVault]);
 
-  // Helper: persist marketplace + listedIds together
-  const persistMarketplace = useCallback(async (listings: MarketplaceListing[], ids: Set<string>) => {
-    await AsyncStorage.setItem(MARKETPLACE_KEY, JSON.stringify(listings));
-    await AsyncStorage.setItem(LISTED_IDS_KEY, JSON.stringify([...ids]));
-  }, []);
-
-  const purchaseTicket = useCallback(async (event: Event, tierId: string, quantity: number): Promise<PurchasedTicket> => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
-  }, []);
-
-  const purchaseMarketplaceTicket = useCallback(async (listing: MarketplaceListing): Promise<PurchasedTicket> => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
-  }, []);
+  const refreshMarketplace = useCallback(() => setMarketplaceRevision(revision => revision + 1), []);
 
   const addMarketplaceListing = useCallback(async (ticket: PurchasedTicket, resalePrice: number) => {
     await authenticatedRequest('/marketplace/listings', { ticketId: ticket.id, askingPrice: resalePrice });
     setMarketplaceRevision(revision => revision + 1);
-  }, []);
+    void refreshVault().catch(() => {});
+  }, [refreshVault]);
 
   const cancelListing = useCallback(async (listingId: string) => {
     await authenticatedRequest('/marketplace/' + encodeURIComponent(listingId), undefined, 'DELETE');
     setMarketplaceRevision(revision => revision + 1);
-  }, []);
-
-  const completeMarketplaceSale = useCallback(async (listingId: string) => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
-  }, []);
+    void refreshVault().catch(() => {});
+  }, [refreshVault]);
 
   const transferTicket = useCallback(async (ticketId: string, recipientEmail: string) => {
     await authenticatedRequest('/tickets/' + encodeURIComponent(ticketId) + '/transfer', { toEmail: recipientEmail });
+    vaultRequest.current++;
     setTickets(owned => owned.filter(ticket => ticket.id !== ticketId));
   }, []);
 
   const getTicketById = useCallback((id: string) => tickets.find(t => t.id === id), [tickets]);
   const getEventById = useCallback((id: string) => events.find(e => e.id === id), [events]);
-  const getOrganizerEvents = useCallback((organizerName: string) =>
-    events.filter(e => e.organizer === organizerName), [events]);
+  const getOrganizerEvents = useCallback((organizerId: string) =>
+    events.filter(e => e.organizerId === organizerId), [events]);
 
-  const connectSocial = useCallback((platform: string, handle: string) => {
-    setConnectedSocials(prev => {
-      const next = { ...prev, [platform]: handle };
-      AsyncStorage.setItem(SOCIALS_KEY, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+  const saveSocial = useCallback(async (input: { socialChange: { platform: string; handle: string | null } } | { primarySocial: string | null }) => {
+    if (socialLock.current || profileStatus !== 'ready') throw new Error('Profile unavailable');
+    socialLock.current = true;
+    setSocialBusy(true);
+    try {
+      const saved = await authenticatedRequest<{ socialHandles: Record<string, string>; primarySocial: string | null }>(
+        '/users/me', input, 'PATCH',
+      );
+      if (!saved.socialHandles) throw new Error('Profile unavailable');
+      setConnectedSocials(saved.socialHandles);
+      setPrimarySocialState(saved.primarySocial);
+    } catch (error) {
+      retryProfile(n => n + 1);
+      throw error;
+    } finally {
+      socialLock.current = false;
+      setSocialBusy(false);
+    }
+  }, [profileStatus]);
 
+  const connectSocial = useCallback((platform: string, handle: string) =>
+    saveSocial({ socialChange: { platform, handle: handle.trim().replace(/^@/, '') } }), [saveSocial]);
   const disconnectSocial = useCallback((platform: string) => {
-    setConnectedSocials(prev => {
-      const next = { ...prev };
-      delete next[platform];
-      AsyncStorage.setItem(SOCIALS_KEY, JSON.stringify(next));
-      return next;
-    });
-    setPrimarySocialState(prev => {
-      if (prev === platform) { AsyncStorage.setItem(PRIMARY_SOCIAL_KEY, JSON.stringify(null)); return null; }
-      return prev;
-    });
-  }, []);
-
+    void saveSocial({ socialChange: { platform, handle: null } })
+      .catch(() => Alert.alert('Could not confirm removal of the social handle'));
+  }, [saveSocial]);
   const setPrimarySocial = useCallback((platform: string | null) => {
-    setPrimarySocialState(platform);
-    AsyncStorage.setItem(PRIMARY_SOCIAL_KEY, JSON.stringify(platform));
-  }, []);
+    void saveSocial({ primarySocial: platform })
+      .catch(() => Alert.alert('Could not confirm the primary social handle'));
+  }, [saveSocial]);
 
-  const toggleWaitlist = useCallback((eventId: string) => {
-    setJoinedWaitlist(prev => {
-      const next = new Set(prev);
-      if (next.has(eventId)) next.delete(eventId); else next.add(eventId);
-      AsyncStorage.setItem(WAITLIST_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
+  const toggleWaitlist = async (eventId: string) => {
+    const joined = joinedWaitlist.has(eventId);
+    const path = '/events/' + encodeURIComponent(eventId) + '/waitlist/member';
+    try {
+      await waits.change(() => authenticatedRequest(path, joined ? undefined : {}, joined ? 'DELETE' : 'POST'));
+    } finally {
+      setWaitlistCounts(current => ({ ...current, [eventId]: undefined }));
+      // A count refresh failure must not report an acknowledged join as failed.
+      void fetch(TICK3T_API_URL + '/events/' + encodeURIComponent(eventId))
+        .then(response => response.ok ? response.json() : null)
+        .then(event => {
+          if (Number.isSafeInteger(event?.waitlistCount)) {
+            setWaitlistCounts(current => ({ ...current, [eventId]: event.waitlistCount }));
+          }
+        }).catch(() => {});
+    }
+  };
 
-  const toggleWatchlist = useCallback((eventId: string) => {
-    setWatchlist(prev => {
-      const next = new Set(prev);
-      if (next.has(eventId)) next.delete(eventId); else next.add(eventId);
-      AsyncStorage.setItem(WATCHLIST_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
+  const toggleWatchlist = async (eventId: string) => {
+    if (!identity) return Alert.alert('Sign in to save events');
+    const method = watchlist.has(eventId) ? 'DELETE' : 'PUT';
+    await saved.change(() => authenticatedRequest('/users/me/saved-events/' + encodeURIComponent(eventId), undefined, method));
+  };
 
-  const joinPool = useCallback((eventId: string) => {
-    setJoinedPools(prev => {
-      const next = new Set(prev);
-      next.add(eventId);
-      AsyncStorage.setItem(POOL_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
-
-  const getWaitlistCount = useCallback((eventId: string) => {
-    return (MOCK_WAITLIST_COUNTS[eventId] ?? 0) + (joinedWaitlist.has(eventId) ? 1 : 0);
-  }, [joinedWaitlist]);
-
-  const getPoolData = useCallback((eventId: string) => {
-    const base = MOCK_POOL_DATA[eventId] ?? { target: 50, raised: 0, contributors: 0 };
-    const extra = joinedPools.has(eventId) ? 1 : 0;
-    return { ...base, raised: base.raised + extra, contributors: base.contributors + extra };
-  }, [joinedPools]);
-
-  const markAllRead = useCallback(() => {
-    setNotifications(prev => {
-      const next = prev.map(n => ({ ...n, read: true }));
-      AsyncStorage.setItem(NOTIF_READ_KEY, JSON.stringify(next.map(n => n.id)));
-      return next;
-    });
-  }, []);
-
-  const markNotifRead = useCallback((id: string) => {
-    setNotifications(prev => {
-      const next = prev.map(n => n.id === id ? { ...n, read: true } : n);
-      AsyncStorage.setItem(NOTIF_READ_KEY, JSON.stringify(next.filter(n => n.read).map(n => n.id)));
-      return next;
-    });
-  }, []);
-
-  const dismissNotif = useCallback((id: string) => {
-    setDismissedNotifIds(prev => {
-      const next = new Set([...prev, id]);
-      AsyncStorage.setItem(NOTIF_DISMISSED_KEY, JSON.stringify([...next]));
-      return next;
-    });
-    setNotifications(prev => prev.filter(n => n.id !== id));
-  }, []);
-
-  const dismissAllNotifs = useCallback(() => {
-    setNotifications(prev => {
-      const ids = prev.map(n => n.id);
-      setDismissedNotifIds(existing => {
-        const next = new Set([...existing, ...ids]);
-        AsyncStorage.setItem(NOTIF_DISMISSED_KEY, JSON.stringify([...next]));
-        return next;
-      });
-      return [];
-    });
-  }, []);
+  const getWaitlistCount = useCallback((eventId: string) => (
+    Object.prototype.hasOwnProperty.call(waitlistCounts, eventId) ? waitlistCounts[eventId] : events.find(event => event.id === eventId)?.waitlistCount
+  ), [events, waitlistCounts]);
 
   const setNotifPrefs = useCallback((prefs: Partial<NotifPrefs>) => {
-    setNotifPrefsState(prev => {
-      const next = { ...prev, ...prefs };
-      AsyncStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+    const next = { ...notifPrefs, ...prefs };
+    void authenticatedRequest('/users/me', { notificationPreferences: next }, 'PATCH')
+      .then(() => { setNotifPrefsState(next); inbox.refreshNotifications(); })
+      .catch(() => Alert.alert('Could not save notification preferences'));
+  }, [notifPrefs, inbox.refreshNotifications]);
 
   const withdrawResaleFunds = useCallback(async (amount: number, payoutDetails: string) => {
-    throw new Error('This operation requires live Tick3t backend integration and is not available yet.');
+    if (payoutBusy.current || !balance || amount > balance.available) throw new Error('Review your payout balance.');
+    payoutBusy.current = true;
+    try {
+      const receipt = await authenticatedRequest<PayoutReceipt>('/account/payouts', {
+        requestKey: balance.requestKey, amount, method: 'bank_transfer', notes: payoutDetails,
+      });
+      if (receipt.requestKey !== balance.requestKey) throw new Error('Unconfirmed payout');
+      return receipt;
+    } finally {
+      payoutBusy.current = false;
+      refreshBalance();
+    }
+  }, [balance, refreshBalance]);
+
+  const toggleFollowOrganizer = async (organizerId: string) => {
+    const method = followedOrganizers.has(organizerId) ? 'DELETE' : 'PUT';
+    await follows.change(() => authenticatedRequest('/users/me/following/' + encodeURIComponent(organizerId), undefined, method));
+  };
+
+  const updateUser = useCallback(async (updates: Partial<User>) => {
+    const displayName = updates.name?.trim() ?? '';
+    if (displayName.length < 2 || displayName.length > 80) throw new Error('Use 2 to 80 characters.');
+    const saved = await authenticatedRequest<{ displayName: string }>('/users/me', { displayName }, 'PATCH');
+    setUser(current => ({ ...current, name: saved.displayName }));
   }, []);
 
-  const toggleFollowOrganizer = useCallback((organizerName: string) => {
-    setFollowedOrganizers(prev => {
-      const next = new Set(prev);
-      if (next.has(organizerName)) next.delete(organizerName);
-      else next.add(organizerName);
-      AsyncStorage.setItem(FOLLOWING_KEY, JSON.stringify([...next]));
-      return next;
-    });
+  const updateBanner = useCallback(async (file: { uri: string; mimeType?: string; fileName?: string | null } | null) => {
+    if (!file) {
+      await authenticatedRequest('/users/me', { bannerUrl: null }, 'PATCH');
+      setUser(current => ({ ...current, bannerImage: undefined }));
+      return;
+    }
+    const body = new FormData();
+    const filename = file.fileName || 'profile-banner.jpg';
+    if (Platform.OS === 'web') {
+      const blob = await fetch(file.uri).then(response => response.blob());
+      body.append('file', blob, filename);
+    } else {
+      const nativeFile = { uri: file.uri, type: file.mimeType || 'image/jpeg', name: filename };
+      body.append('file', nativeFile as unknown as Blob);
+    }
+    const { bannerUrl } = await uploadProfileBanner(body);
+    setUser(current => ({ ...current, bannerImage: bannerUrl }));
   }, []);
 
-  const updateUser = useCallback((updates: Partial<User>) => {
-    setUser(prev => {
-      const updated = { ...prev, ...updates };
-      AsyncStorage.setItem(USER_KEY, JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
 
-  const unreadCount = getUnreadNotificationCount(notifications, notifPrefs, pendingDismissedIds);
 
   return (
     <AppContext.Provider value={{
-      events, tickets, user, marketplace, listedTicketIds, followedOrganizers,
-      connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist, joinedPools,
-      connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist, joinPool,
-      getWaitlistCount, getPoolData,
-      purchaseTicket, purchaseMarketplaceTicket, getTicketById, getEventById, getOrganizerEvents,
-      updateUser, addMarketplaceListing, cancelListing, completeMarketplaceSale, transferTicket, toggleFollowOrganizer,
-      notifications, unreadCount, markAllRead, markNotifRead, dismissNotif, dismissAllNotifs, notifPrefs, setNotifPrefs, setPendingDismissedIds,
-      resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
+      discoveryStatus, retryDiscovery: () => setDiscoveryRevision(n => n + 1),
+      events, tickets, user, marketplace, marketplaceStatus, listedTicketIds, followedOrganizers, organizers,
+      followState: follows.state, savedState: saved.state, waitlistState: waits.state,
+      profileStatus, reloadProfile, socialBusy, connectedSocials, primarySocial, setPrimarySocial, joinedWaitlist, watchlist,
+      connectSocial, disconnectSocial, toggleWaitlist, toggleWatchlist,
+      getWaitlistCount,
+      refreshVault, vaultFailed, purchaseTicket, refreshMarketplace, syncMarketplace, getTicketById, getEventById, getOrganizerEvents,
+      updateUser, updateBanner, addMarketplaceListing, cancelListing, transferTicket, toggleFollowOrganizer,
+      ...inbox, notifPrefs, setNotifPrefs,
+      resaleBalance, vaultBalanceHydrated, withdrawResaleFunds, balanceFailed, refreshBalance,
+      earned: balance?.earned, pending: balance?.pending,
+      recentPayouts: balance ? balanceResult?.payouts ?? [] : [],
     }}>
       {children}
     </AppContext.Provider>
