@@ -929,8 +929,8 @@ export default function VaultScreen() {
           perks={[
             'View all your upcoming & past tickets',
             'Access your ticket QR codes for entry',
-            'List tickets for resale in the Marketplace',
-            'Transfer tickets to friends instantly',
+            'List eligible tickets for resale in the Marketplace',
+            'Transfer eligible tickets to friends',
           ]}
         />
       </SafeAreaView>
