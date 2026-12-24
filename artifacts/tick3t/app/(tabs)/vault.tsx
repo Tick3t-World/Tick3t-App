@@ -1,3 +1,6 @@
+import { useResaleRefresh } from '@/context/useResaleRefresh';
+import { availableListings, listingDeadline } from '@/context/marketplaceData';
+import { TicketArtwork } from '@/components/TicketArtwork';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   View, Text, StyleSheet, Pressable, Image, FlatList, Alert,
@@ -5,7 +8,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '@/context/ThemeContext';
@@ -14,7 +17,7 @@ import { MarketplaceListing, useApp } from '@/context/AppContext';
 import { PurchasedTicket } from '@/types';
 import ListForResaleModal from '@/components/ListForResaleModal';
 import AuthPrompt from '@/components/AuthPrompt';
-import { calculateResaleProceeds } from '@/context/vaultUtils';
+import { resaleEstimate } from '@/context/vaultUtils';
 
 type SortKey = 'date-desc' | 'date-asc' | 'price-desc' | 'price-asc' | 'name';
 type VaultCategoryFilter = 'all' | 'concert' | 'membership' | 'course' | 'giftcard' | 'badge' | 'username';
@@ -45,7 +48,7 @@ const getVaultCategory = (item: PurchasedTicket): VaultCategoryFilter => item.ca
 
 const getItemStatusLabel = (item: PurchasedTicket) => {
   if (item.status === 'cancelled') return 'Cancelled';
-  if (item.status === 'past') return 'Attended';
+  if (item.status === 'past') return item.admissionStatus === 'used' ? 'Attended' : 'Past';
   return 'Upcoming';
 };
 
@@ -74,33 +77,38 @@ function TransferModal({
   visible: boolean;
   ticket: PurchasedTicket | null;
   onClose: () => void;
-  onConfirm: (ticketId: string, recipient: string) => void;
+  onConfirm: (ticketId: string, recipient: string) => Promise<void>;
 }) {
   const { colors: C } = useTheme();
   const [recipient, setRecipient] = useState('');
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
   const [error, setError] = useState('');
 
-  const reset = () => { setRecipient(''); setLoading(false); setDone(false); setError(''); };
-  const handleClose = () => { reset(); onClose(); };
+  const handleClose = () => {
+    if (loading) return;
+    setRecipient('');
+    setError('');
+    onClose();
+  };
 
   const handleSend = async () => {
-    const val = recipient.trim();
-    if (!val) { setError('Enter an email address or TON wallet address.'); return; }
-    if (!val.includes('@') && !val.startsWith('EQ') && !val.startsWith('UQ')) {
-      setError('Enter a valid email or TON wallet address (starts with EQ… or UQ…).');
+    if (loading || !ticket) return;
+    const email = recipient.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setError('Enter the email address on the recipient’s Tick3t account.');
       return;
     }
     setError('');
     setLoading(true);
-    await new Promise(r => setTimeout(r, 1400));
-    setLoading(false);
-    setDone(true);
-    setTimeout(() => {
-      onConfirm(ticket!.id, val);
-      handleClose();
-    }, 1600);
+    try {
+      await onConfirm(ticket.id, email);
+      setRecipient('');
+      onClose();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not transfer this ticket.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (!ticket) return null;
@@ -112,76 +120,62 @@ function TransferModal({
         <View style={[styles.sheet, { backgroundColor: C.card }]}>
           <View style={[styles.handle, { backgroundColor: C.border }]} />
 
-          {done ? (
-            <View style={styles.doneWrap}>
-              <View style={[styles.doneCircle, { backgroundColor: '#22c55e22' }]}>
-                <Ionicons name="checkmark-circle" size={52} color="#22c55e" />
-              </View>
-              <Text style={[styles.doneTitle, { color: C.text }]}>Transfer Sent!</Text>
-              <Text style={[styles.doneSub, { color: C.textMuted }]}>
-                Your ticket for {ticket.eventTitle} has been transferred to{'\n'}
-                <Text style={{ color: C.text, fontWeight: '700' }}>{recipient.trim()}</Text>
+          <Text style={[styles.modalTitle, { color: C.text }]}>Transfer Ticket</Text>
+          <Text style={[styles.modalSub, { color: C.textMuted }]}>
+            Send your ticket to another Tick3t account using its email address.
+          </Text>
+
+          <View style={[styles.ticketSummary, { backgroundColor: C.background, borderColor: C.border }]}>
+            <Image source={{ uri: ticket.eventImage }} style={styles.summaryImage} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.summaryTitle, { color: C.text }]} numberOfLines={1}>
+                {ticket.eventTitle}
+              </Text>
+              <Text style={[styles.summarySub, { color: C.textMuted }]}>
+                {ticket.tierName} · ×{ticket.quantity}
               </Text>
             </View>
-          ) : (
-            <>
-              <Text style={[styles.modalTitle, { color: C.text }]}>Transfer Ticket</Text>
-              <Text style={[styles.modalSub, { color: C.textMuted }]}>
-                Send your ticket to another Tick3t user or TON wallet address. This cannot be undone.
-              </Text>
+          </View>
 
-              <View style={[styles.ticketSummary, { backgroundColor: C.background, borderColor: C.border }]}>
-                <Image source={{ uri: ticket.eventImage }} style={styles.summaryImage} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.summaryTitle, { color: C.text }]} numberOfLines={1}>
-                    {ticket.eventTitle}
-                  </Text>
-                  <Text style={[styles.summarySub, { color: C.textMuted }]}>
-                    {ticket.tierName} · ×{ticket.quantity}
-                  </Text>
-                </View>
-              </View>
+          <Text style={[styles.inputLabel, { color: C.textMuted }]}>Recipient</Text>
+          <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
+            <Ionicons name="person-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
+            <TextInput
+              style={[styles.input, { color: C.text }]}
+              placeholder="Email address"
+              editable={!loading}
+              placeholderTextColor={C.textMuted}
+              value={recipient}
+              onChangeText={t => { setRecipient(t); setError(''); }}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              autoCorrect={false}
+            />
+          </View>
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-              <Text style={[styles.inputLabel, { color: C.textMuted }]}>Recipient</Text>
-              <View style={[styles.inputWrap, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
-                <Ionicons name="person-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
-                <TextInput
-                  style={[styles.input, { color: C.text }]}
-                  placeholder="Email or TON wallet (EQ…)"
-                  placeholderTextColor={C.textMuted}
-                  value={recipient}
-                  onChangeText={t => { setRecipient(t); setError(''); }}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  autoCorrect={false}
-                />
-              </View>
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          <View style={[styles.warnBox, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B40' }]}>
+            <Ionicons name="warning-outline" size={14} color="#F59E0B" />
+            <Text style={[styles.warnText, { color: '#F59E0B' }]}>
+              Transferred tickets are permanently removed from your Vault.
+            </Text>
+          </View>
 
-              <View style={[styles.warnBox, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B40' }]}>
-                <Ionicons name="warning-outline" size={14} color="#F59E0B" />
-                <Text style={[styles.warnText, { color: '#F59E0B' }]}>
-                  Transferred tickets are permanently removed from your Vault.
-                </Text>
-              </View>
-
-              <View style={styles.modalActions}>
-                <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
-                  <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.transferBtn, loading && { opacity: 0.7 }]}
-                  onPress={handleSend}
-                  disabled={loading}
-                >
-                  {loading
-                    ? <ActivityIndicator color="#fff" size="small" />
-                    : <Text style={styles.transferBtnText}>Transfer →</Text>
-                  }
-                </Pressable>
-              </View>
-            </>
-          )}
+          <View style={styles.modalActions}>
+            <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
+              <Text style={[styles.cancelBtnText, { color: C.textSecondary }]}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.transferBtn, loading && { opacity: 0.7 }]}
+              onPress={handleSend}
+              disabled={loading}
+            >
+              {loading
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={styles.transferBtnText}>Transfer →</Text>
+              }
+            </Pressable>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -207,6 +201,17 @@ function VaultTicketCard({
 }) {
   const { colors: C } = useTheme();
   const router = useRouter();
+  const { marketplaceStatus, refreshMarketplace, vaultFailed, refreshVault } = useApp();
+  const reserved = ticket.listing?.status === 'reserved';
+  const beforeStart = listingDeadline({ eventStartsAt: ticket.eventStartsAt }) > Date.now();
+  const unlock = ticket.transferUnlockAt ? Date.parse(ticket.transferUnlockAt) : 0;
+  const checkCooldown = (action: () => void) => {
+    if (unlock > Date.now()) {
+      Alert.alert('Ticket cooldown', 'Transfers and resale unlock on ' + new Date(unlock).toLocaleString());
+      return;
+    }
+    action();
+  };
   const upcoming = ticket.status === 'upcoming';
   const cancelled = ticket.status === 'cancelled';
   const statusColor = getItemStatusColor(ticket);
@@ -229,7 +234,7 @@ function VaultTicketCard({
   const handleShare = async () => {
     try {
       await Share.share({
-        message: `🎟️ I'm going to ${ticket.eventTitle}!\n📅 ${ticket.eventDate}${ticket.eventTime ? ` · ${ticket.eventTime}` : ''} · 📍 ${ticket.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.app`,
+        message: `🎟️ I'm going to ${ticket.eventTitle}!\n📅 ${ticket.eventDate}${ticket.eventTime ? ` · ${ticket.eventTime}` : ''} · 📍 ${ticket.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.club`,
         title: `I'm attending ${ticket.eventTitle}`,
       });
     } catch { /* dismissed */ }
@@ -239,21 +244,22 @@ function VaultTicketCard({
     <View style={[styles.card, { backgroundColor: C.card, borderColor: C.border }]}>
       {/* Top: event image */}
       <Pressable onPress={() => router.push(`/ticket/${ticket.id}`)}>
+        <TicketArtwork path={ticket.ticketArtworkPath} />
         <View style={styles.imageWrap}>
           <Image source={{ uri: ticket.eventImage }} style={styles.image} />
           <View style={styles.imageOverlay} />
           <View style={styles.imageBadges}>
             <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
-              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
+              <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : ticket.admissionStatus === 'used' ? '✓ Attended' : 'Past'}</Text>
             </View>
             {ticket.isNFT && (
               <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
                 <Text style={styles.badgeText}>⬡ NFT</Text>
               </View>
             )}
-            {isListed && (
+            {(isListed || reserved) && (
               <View style={[styles.badge, { backgroundColor: '#F59E0BCC' }]}>
-                <Text style={styles.badgeText}>🏷 Listed</Text>
+                <Text style={styles.badgeText}>{reserved ? 'Reserved' : 'Listed'}</Text>
               </View>
             )}
           </View>
@@ -302,10 +308,10 @@ function VaultTicketCard({
             </Text>
           </Pressable>
 
-          {upcoming && (
+          {upcoming && beforeStart && !isListed && !reserved && !vaultFailed && marketplaceStatus === 'ready' && (
             <Pressable
               style={[styles.transferBtn2, { borderColor: C.border }]}
-              onPress={() => onTransfer(ticket)}
+              onPress={() => checkCooldown(() => onTransfer(ticket))}
             >
               <Ionicons name="arrow-redo-outline" size={14} color={C.textSecondary} />
               <Text style={[styles.viewBtnText, { color: C.textSecondary }]}>Transfer</Text>
@@ -321,9 +327,22 @@ function VaultTicketCard({
           </Pressable>
         </View>
 
-        {upcoming && getVaultCategory(ticket) === 'concert' && (
+        {upcoming && unlock > Date.now() && (
+          <Text style={{ color: C.textSecondary }}>Transfers and resale unlock on {new Date(unlock).toLocaleString()}</Text>
+        )}
+        {upcoming && beforeStart && getVaultCategory(ticket) === 'concert' && (
           <View style={styles.resaleRow}>
-            {isListed ? (
+            {vaultFailed ? (
+              <Pressable onPress={() => void refreshVault().catch(() => {})}>
+                <Text style={{ color: C.primary }}>Could not verify ticket · Retry</Text>
+              </Pressable>
+            ) : reserved ? (
+              <Text style={{ color: C.textSecondary }}>Reserved for an offer or checkout</Text>
+            ) : marketplaceStatus !== 'ready' ? (
+              <Pressable onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+                <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Checking listing…' : 'Listing unavailable · Retry'}</Text>
+              </Pressable>
+            ) : isListed ? (
               <Pressable
                 style={[styles.cancelListingBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B44' }]}
                 onPress={handleCancelListing}
@@ -334,7 +353,7 @@ function VaultTicketCard({
             ) : (
               <Pressable
                 style={[styles.resaleBtn, { backgroundColor: C.primary }]}
-                onPress={() => onListResale(ticket)}
+                onPress={() => checkCooldown(() => onListResale(ticket))}
               >
                 <Ionicons name="storefront-outline" size={14} color="#fff" />
                 <Text style={styles.resaleBtnText}>List for Resale</Text>
@@ -515,7 +534,7 @@ function AssetDetailModal({
               </View>
               {item.isNFT && (
                 <View style={[styles.assetStatusBadge, { backgroundColor: '#6366F120' }]}>
-                  <Text style={[styles.assetStatusText, { color: '#818CF8' }]}>⬡ Verified NFT</Text>
+                  <Text style={[styles.assetStatusText, { color: '#818CF8' }]}>⬡ NFT</Text>
                 </View>
               )}
               {isExpiringSoon(item) && (
@@ -599,6 +618,7 @@ function WithdrawalModal({
   const [payoutDetails, setPayoutDetails] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const busy = React.useRef(false);
   const [doneAmount, setDoneAmount] = useState<number | null>(null);
 
   const reset = () => {
@@ -610,34 +630,41 @@ function WithdrawalModal({
   };
 
   const handleClose = () => {
+    if (busy.current) return;
     reset();
     onClose();
   };
 
   const handleWithdraw = async () => {
+    if (busy.current) return;
     const value = Number(amount);
     const destination = payoutDetails.trim();
-    if (!Number.isFinite(value) || value <= 0) {
-      setError('Enter a valid withdrawal amount.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(amount.trim()) || !Number.isFinite(value) || value <= 0) {
+      setError('Enter a positive USD amount with up to two decimal places.');
       return;
     }
     if (value > balance) {
       setError(`You can withdraw up to $${balance.toFixed(2)}.`);
       return;
     }
-    if (!destination.includes('@') && !destination.startsWith('EQ') && !destination.startsWith('UQ')) {
-      setError('Enter a valid PayNow email or TON wallet address.');
+    if (destination.length < 5 || destination.length > 500) {
+      setError('Enter your bank account details.');
       return;
     }
 
     setError('');
+    busy.current = true;
     setLoading(true);
     try {
       await onConfirm(value, destination);
+      setPayoutDetails('');
       setDoneAmount(value);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Withdrawal could not be completed.');
+    } catch {
+      reset();
+      onClose();
+      Alert.alert('Payout request could not be confirmed', 'Check recent requests and the available balance before trying again.');
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   };
@@ -655,7 +682,7 @@ function WithdrawalModal({
               </View>
               <Text style={[styles.doneTitle, { color: C.text }]}>Withdrawal Requested</Text>
               <Text style={[styles.doneSub, { color: C.textMuted }]}>
-                ${doneAmount.toFixed(2)} is on its way. This demo stores the updated balance locally.
+                ${doneAmount.toFixed(2)} payout request submitted.
               </Text>
               <Pressable style={[styles.withdrawDoneBtn, { backgroundColor: C.primary }]} onPress={handleClose}>
                 <Text style={styles.transferBtnText}>Done</Text>
@@ -663,9 +690,9 @@ function WithdrawalModal({
             </View>
           ) : (
             <>
-              <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Resale Funds</Text>
+              <Text style={[styles.modalTitle, { color: C.text }]}>Withdraw Earnings</Text>
               <Text style={[styles.modalSub, { color: C.textMuted }]}>
-                Transfer proceeds from sold tickets to PayNow or a TON wallet.
+                Request a bank transfer from your available earnings.
               </Text>
 
               <View style={[styles.withdrawBalance, { backgroundColor: C.background, borderColor: C.border }]}>
@@ -680,12 +707,13 @@ function WithdrawalModal({
                   style={[styles.input, { color: C.text }]}
                   placeholder={balance.toFixed(2)}
                   placeholderTextColor={C.textMuted}
+                  editable={!loading}
                   value={amount}
                   onChangeText={text => { setAmount(text); setError(''); }}
                   keyboardType="decimal-pad"
                   testID="withdraw-amount-input"
                 />
-                <Pressable onPress={() => setAmount(balance.toFixed(2))}>
+                <Pressable disabled={loading} onPress={() => setAmount(balance.toFixed(2))}>
                   <Text style={[styles.maxText, { color: C.primary }]}>MAX</Text>
                 </Pressable>
               </View>
@@ -695,8 +723,10 @@ function WithdrawalModal({
                 <Ionicons name="wallet-outline" size={16} color={C.textMuted} style={{ marginRight: 8 }} />
                 <TextInput
                   style={[styles.input, { color: C.text }]}
-                  placeholder="PayNow email or TON wallet (EQ…)"
+                  placeholder="Bank account details"
                   placeholderTextColor={C.textMuted}
+                  editable={!loading}
+                  maxLength={500}
                   value={payoutDetails}
                   onChangeText={text => { setPayoutDetails(text); setError(''); }}
                   autoCapitalize="none"
@@ -709,7 +739,7 @@ function WithdrawalModal({
               <View style={[styles.warnBox, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
                 <Ionicons name="information-circle-outline" size={15} color="#818CF8" />
                 <Text style={[styles.warnText, { color: '#818CF8' }]}>
-                  Demo withdrawal only — no real bank or crypto transfer is initiated.
+                  Tick3t will review your bank payout request.
                 </Text>
               </View>
 
@@ -723,7 +753,7 @@ function WithdrawalModal({
                   disabled={loading || balance <= 0}
                   testID="confirm-withdraw-button"
                 >
-                  {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.transferBtnText}>Withdraw Funds</Text>}
+                  {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.transferBtnText}>Request Payout</Text>}
                 </Pressable>
               </View>
             </>
@@ -742,7 +772,7 @@ function ResaleListingCard({
   onCancel: (listingId: string) => void;
 }) {
   const { colors: C } = useTheme();
-  const netProceeds = calculateResaleProceeds(listing.resalePrice, listing.quantity);
+  const estimate = resaleEstimate(listing);
 
   return (
     <View style={[styles.resaleListingCard, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -757,12 +787,12 @@ function ResaleListingCard({
           </View>
           <View style={styles.resalePriceBlock}>
             <Text style={[styles.resaleListingPrice, { color: '#F59E0B' }]}>${listing.resalePrice}</Text>
-            <Text style={[styles.resaleOriginalPrice, { color: C.textMuted }]}>Paid ${listing.originalPrice}</Text>
+            <Text style={[styles.resaleOriginalPrice, { color: C.textMuted }]}>Tier price ${listing.originalPrice}</Text>
           </View>
         </View>
         <View style={[styles.resaleNetRow, { borderTopColor: C.border }]}>
-          <Text style={[styles.resaleNetLabel, { color: C.textMuted }]}>Estimated after 5% fee</Text>
-          <Text style={[styles.resaleNetValue, { color: '#22C55E' }]}>${netProceeds.toFixed(2)} net</Text>
+          <Text style={[styles.resaleNetLabel, { color: C.textMuted }]}>{estimate ? `Estimated after $${estimate.platformFeeAmount.toFixed(2)} fee` : 'Estimate unavailable'}</Text>
+          {estimate && <Text style={[styles.resaleNetValue, { color: '#22C55E' }]}>${estimate.recipientAmount.toFixed(2)} net</Text>}
         </View>
         <View style={styles.resaleListingBottom}>
           <View style={[styles.listedStatus, { backgroundColor: '#F59E0B18' }]}>
@@ -789,10 +819,23 @@ export default function VaultScreen() {
   const { colors: C } = useTheme();
   const { isAuthenticated } = useAuth();
   const {
-    tickets, listedTicketIds, marketplace, addMarketplaceListing, cancelListing,
+    tickets, listedTicketIds, marketplace, syncMarketplace, refreshVault, vaultFailed, marketplaceStatus, refreshMarketplace, addMarketplaceListing, cancelListing,
     transferTicket, resaleBalance, vaultBalanceHydrated, withdrawResaleFunds,
+    balanceFailed, refreshBalance, earned, pending, recentPayouts,
   } = useApp();
   const router = useRouter();
+
+  useFocusEffect(refreshBalance);
+  const sync = React.useCallback(() => {
+    if (!isAuthenticated) return;
+    syncMarketplace();
+    void refreshVault().catch(() => {});
+  }, [isAuthenticated, syncMarketplace, refreshVault]);
+  const deadline = marketplace.reduce((next, row) => {
+    const end = listingDeadline(row);
+    return end > Date.now() ? Math.min(next, end) : next;
+  }, Infinity);
+  const now = useResaleRefresh(sync, deadline);
 
   // All hooks before any early return
   const [viewMode, setViewMode] = useState<'vault' | 'resale'>('vault');
@@ -881,13 +924,13 @@ export default function VaultScreen() {
       <SafeAreaView style={[{ flex: 1 }, { backgroundColor: C.background }]} edges={['top']}>
         <AuthPrompt
           screen="Your Vault"
-          description="Sign in to access your tickets. Every ticket you purchase is stored here as a blockchain-verified NFT."
+          description="Sign in to access your tickets and admission codes."
           icon="wallet-outline"
           perks={[
             'View all your upcoming & past tickets',
-            'Access your NFT ticket QR codes for entry',
-            'List tickets for resale in the Marketplace',
-            'Transfer tickets to friends instantly',
+            'Access your ticket QR codes for entry',
+            'List eligible tickets for resale in the Marketplace',
+            'Transfer eligible tickets to friends',
           ]}
         />
       </SafeAreaView>
@@ -895,7 +938,9 @@ export default function VaultScreen() {
   }
 
   const ticketItems = tickets.filter(item => getVaultCategory(item) === 'concert');
-  const resaleListings = marketplace.filter(listing => Boolean(listing.ticketId));
+  const reservations = tickets.filter(t => t.listing?.status === 'reserved');
+  const resaleListings = availableListings(marketplace, now).filter(listing =>
+    Boolean(listing.ticketId) && !reservations.some(t => t.id === listing.ticketId));
   const activeListings = resaleListings.length;
   const currentCategory = CATEGORY_OPTIONS.find(option => option.value === categoryFilter) ?? CATEGORY_OPTIONS[0];
   const activeFilterCount =
@@ -913,23 +958,22 @@ export default function VaultScreen() {
   };
 
   const handleConfirmListing = async (ticket: PurchasedTicket, price: number) => {
+    await addMarketplaceListing(ticket, price);
+    setModalTicket(null);
+    showSuccess(`Listed for $${price.toFixed(2)}. Your ticket is now on the Marketplace.`);
+  };
+
+  const handleCancelListing = async (listingId: string) => {
     try {
-      await addMarketplaceListing(ticket, price);
-      setModalTicket(null);
-      showSuccess(`Listed for $${price}! Your item is now live in the Marketplace.`);
-    } catch (err) {
-      setModalTicket(null);
-      showSuccess(err instanceof Error ? err.message : 'This item could not be listed.');
+      await cancelListing(listingId);
+      showSuccess('Listing cancelled. Ticket returned to your Vault.');
+    } catch (error) {
+      Alert.alert('Cancellation unconfirmed', error instanceof Error ? error.message : 'Refresh your Vault to check this listing.');
     }
   };
 
-  const handleCancelListing = (listingId: string) => {
-    cancelListing(listingId);
-    showSuccess('Listing cancelled. Ticket returned to your Vault.');
-  };
-
   const handleTransferConfirm = async (ticketId: string, recipient: string) => {
-    await transferTicket(ticketId);
+    await transferTicket(ticketId, recipient);
     showSuccess(`Ticket transferred to ${recipient}.`);
   };
 
@@ -947,7 +991,7 @@ export default function VaultScreen() {
   };
 
   const getListingId = (ticketId: string) =>
-    marketplace.find(l => l.ticketId === ticketId)?.id;
+    resaleListings.find(l => l.ticketId === ticketId)?.id;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
@@ -960,7 +1004,7 @@ export default function VaultScreen() {
       <View style={styles.header}>
         <View>
           <Text style={[styles.title, { color: C.text }]}>My Vault</Text>
-          <Text style={[styles.subtitle, { color: C.textSecondary }]}>Your tickets & NFT keys</Text>
+          <Text style={[styles.subtitle, { color: C.textSecondary }]}>Your tickets and gifts</Text>
         </View>
         <View style={[styles.countBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
           <Ionicons name="wallet-outline" size={13} color={C.primary} />
@@ -972,7 +1016,7 @@ export default function VaultScreen() {
       <View style={[styles.primaryTabs, { backgroundColor: C.card, borderColor: C.border }]}>
         {([
           { value: 'vault' as const, label: 'Vault', icon: 'wallet-outline' as const, caption: `${tickets.length} owned` },
-          { value: 'resale' as const, label: 'Resale', icon: 'storefront-outline' as const, caption: `${activeListings} active` },
+          { value: 'resale' as const, label: 'Resale', icon: 'storefront-outline' as const, caption: marketplaceStatus === 'ready' ? `${activeListings} active` : '—' },
         ]).map(tab => {
           const active = viewMode === tab.value;
           return (
@@ -992,14 +1036,17 @@ export default function VaultScreen() {
         })}
       </View>
 
+      {vaultFailed && <Pressable onPress={sync} style={{ padding: 12 }}>
+        <Text style={{ color: C.primary }}>Vault could not be refreshed. Tap to retry.</Text>
+      </Pressable>}
       {/* Stats grid */}
       {tickets.length > 0 && (
         <View style={[styles.statsGrid, { backgroundColor: C.card, borderColor: C.border }]}>
           {[
             { icon: 'archive-outline' as const, label: 'Items', value: String(tickets.length), color: '#818CF8' },
-            { icon: 'cash-outline' as const, label: 'Earned', value: `$${resaleBalance.toFixed(2)}`, color: '#22C55E' },
-            { icon: 'time-outline' as const, label: 'Pending', value: '$0', color: '#F59E0B' },
-            { icon: 'pricetag-outline' as const, label: 'Listed', value: String(activeListings), color: '#38BDF8' },
+            { icon: 'cash-outline' as const, label: 'Earned', value: earned === undefined ? '—' : `$${earned.toFixed(2)}`, color: '#22C55E' },
+            { icon: 'time-outline' as const, label: 'Pending', value: pending === undefined ? '—' : `$${pending.toFixed(2)}`, color: '#F59E0B' },
+            { icon: 'pricetag-outline' as const, label: 'Listed', value: marketplaceStatus === 'ready' ? String(activeListings) : '—', color: '#38BDF8' },
           ].map((s, i) => (
             <View
               key={i}
@@ -1023,7 +1070,7 @@ export default function VaultScreen() {
         </View>
       ) : categoryFilter === 'concert' && ticketItems.length > 0 && (
         <View style={[styles.nftBanner, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
-          <Text style={styles.nftBannerText}>⬡ Your tickets are NFTs on the TON blockchain · Show QR at entry</Text>
+          <Text style={styles.nftBannerText}>Open your ticket to show its admission QR at entry.</Text>
         </View>
       )}
 
@@ -1096,7 +1143,7 @@ export default function VaultScreen() {
                 {([
                   { value: 'all' as const, label: 'All' },
                   { value: 'upcoming' as const, label: 'Upcoming' },
-                  { value: 'past' as const, label: 'Attended' },
+                  { value: 'past' as const, label: 'Past' },
                   { value: 'cancelled' as const, label: 'Cancelled' },
                 ]).map(option => {
                   const active = statusFilter === option.value;
@@ -1172,7 +1219,7 @@ export default function VaultScreen() {
               : categoryFilter === 'all'
                 ? 'Your tickets, passes, credentials, and digital assets will appear here.'
                 : categoryFilter === 'concert'
-                ? 'Buy a ticket from Discover — it appears here as a blockchain-verified NFT.'
+                ? 'Tickets you buy from Discover appear here.'
                 : `Your ${currentCategory.label.toLowerCase()} will appear here when they are issued.`}
           </Text>
           {search ? (
@@ -1197,8 +1244,8 @@ export default function VaultScreen() {
             getVaultCategory(item) === 'concert' ? (
               <VaultTicketCard
                 ticket={item}
-                isListed={listedTicketIds.has(item.id)}
-                listedListingId={getListingId(item.id)}
+                isListed={!!getListingId(item.id) || (item.listing?.status === 'active' && listingDeadline(item.listing) > now)}
+                listedListingId={getListingId(item.id) ?? item.listing?.id}
                 onListResale={setModalTicket}
                 onCancelListing={handleCancelListing}
                 onTransfer={setTransferTicketItem}
@@ -1223,7 +1270,7 @@ export default function VaultScreen() {
         <ScrollView style={styles.resaleView} contentContainerStyle={styles.resaleViewContent} showsVerticalScrollIndicator={false}>
           <Pressable
             style={[styles.proceedsCard, { backgroundColor: '#22C55E12', borderColor: '#22C55E42' }]}
-            onPress={() => vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
+            onPress={() => balanceFailed ? refreshBalance() : vaultBalanceHydrated && resaleBalance > 0 && setWithdrawVisible(true)}
             testID="resale-proceeds-card"
           >
             <View style={[styles.proceedsIcon, { backgroundColor: '#22C55E20' }]}>
@@ -1232,19 +1279,33 @@ export default function VaultScreen() {
             <View style={{ flex: 1 }}>
               <Text style={[styles.proceedsLabel, { color: C.textMuted }]}>AVAILABLE EARNINGS</Text>
               <Text style={[styles.proceedsValue, { color: C.text }]}>
-                {vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)}` : 'Loading balance…'}
+                {balanceFailed ? 'Balance unavailable' : vaultBalanceHydrated ? `$${resaleBalance.toFixed(2)}` : 'Loading balance…'}
               </Text>
               <Text style={[styles.proceedsHint, { color: C.textMuted }]}>
-                {!vaultBalanceHydrated ? 'Checking completed resale payouts' : 'Net proceeds from completed sales'}
+                {balanceFailed ? 'Tap to retry' : !vaultBalanceHydrated ? 'Checking account balance' : 'Net earnings after payout reservations'}
               </Text>
             </View>
             <View style={[styles.withdrawPill, { backgroundColor: vaultBalanceHydrated && resaleBalance > 0 ? '#22C55E' : C.surface }]}>
               <Text style={[styles.withdrawPillText, (!vaultBalanceHydrated || resaleBalance <= 0) && { color: C.textMuted }]}>
-                {!vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'Paid out'}
+                {balanceFailed ? 'Retry' : !vaultBalanceHydrated ? 'Loading' : resaleBalance > 0 ? 'Withdraw' : 'No balance'}
               </Text>
               {vaultBalanceHydrated && resaleBalance > 0 && <Ionicons name="arrow-forward" size={13} color="#fff" />}
             </View>
           </Pressable>
+
+          <View style={styles.resaleSectionHeader}>
+            <Text style={[styles.sectionTitle, { color: C.text }]}>Recent payout requests</Text>
+            <Pressable accessibilityRole="button" onPress={refreshBalance}>
+              <Text style={{ color: C.primary }}>Refresh</Text>
+            </Pressable>
+          </View>
+          {vaultBalanceHydrated && !recentPayouts.length && <Text style={{ color: C.textMuted }}>No payout requests yet.</Text>}
+          {recentPayouts.slice(0, 5).map(row => (
+            <View key={row.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: C.border }}>
+              <Text style={{ color: C.text, fontWeight: '600' }}>{row.currency} {row.amount} · {row.status}</Text>
+              <Text style={{ color: C.textMuted, fontSize: 12 }}>{new Date(row.requestedAt).toLocaleString()} · #{row.id.slice(-8)}</Text>
+            </View>
+          ))}
 
           <View style={styles.resaleSectionHeader}>
             <View>
@@ -1260,7 +1321,14 @@ export default function VaultScreen() {
             </Pressable>
           </View>
 
-          {resaleListings.length === 0 ? (
+          {reservations.map(ticket => (
+            <Text key={ticket.id} style={{ color: C.text, padding: 12 }}>{ticket.eventTitle} · Reserved</Text>
+          ))}
+          {marketplaceStatus !== 'ready' ? (
+            <Pressable style={styles.resaleEmpty} onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+              <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Loading listings…' : 'Could not load listings. Retry'}</Text>
+            </Pressable>
+          ) : resaleListings.length === 0 && !reservations.length ? (
             <View style={styles.resaleEmpty}>
               <View style={[styles.resaleEmptyIcon, { backgroundColor: C.surface }]}>
                 <Ionicons name="storefront-outline" size={30} color={C.textMuted} />
@@ -1297,7 +1365,7 @@ export default function VaultScreen() {
         </ScrollView>
       )}
 
-      <ListForResaleModal
+      <ListForResaleModal key={modalTicket?.id ?? "closed"}
         visible={modalTicket !== null}
         ticket={modalTicket}
         onClose={() => setModalTicket(null)}
@@ -1316,8 +1384,9 @@ export default function VaultScreen() {
         balance={resaleBalance}
         onClose={() => setWithdrawVisible(false)}
         onConfirm={async (amount, payoutDetails) => {
-          await withdrawResaleFunds(amount, payoutDetails);
-          showSuccess(`Withdrawal of $${amount.toFixed(2)} requested.`);
+          const receipt = await withdrawResaleFunds(amount, payoutDetails);
+          if (receipt.status === 'failed') throw new Error('Request failed');
+          showSuccess('Payout #' + receipt.id.slice(-8) + ' · ' + receipt.status);
         }}
       />
 

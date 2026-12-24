@@ -16,6 +16,7 @@ const DEFAULT_JSON_ACCEPT = "application/json, application/problem+json";
 // ---------------------------------------------------------------------------
 
 let _baseUrl: string | null = null;
+let _relativePrefix = "";
 let _authTokenGetter: AuthTokenGetter | null = null;
 
 /**
@@ -25,8 +26,9 @@ let _authTokenGetter: AuthTokenGetter | null = null;
  * Useful for Expo bundles that need to call a remote API server.
  * Pass `null` to clear the base URL.
  */
-export function setBaseUrl(url: string | null): void {
+export function setBaseUrl(url: string | null, relativePrefix = ""): void {
   _baseUrl = url ? url.replace(/\/+$/, "") : null;
+  _relativePrefix = relativePrefix;
 }
 
 /**
@@ -66,7 +68,8 @@ function applyBaseUrl(input: RequestInfo | URL): RequestInfo | URL {
   // Only prepend to relative paths (starting with /)
   if (!url.startsWith("/")) return input;
 
-  const absolute = `${_baseUrl}${url}`;
+  const path = _relativePrefix && url.startsWith(_relativePrefix + "/") ? url.slice(_relativePrefix.length) : url;
+  const absolute = `${_baseUrl}${path}`;
   if (typeof input === "string") return absolute;
   if (isUrl(input)) return new URL(absolute);
   return new Request(absolute, input as Request);

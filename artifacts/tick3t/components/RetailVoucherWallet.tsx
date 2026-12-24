@@ -1,3 +1,4 @@
+import { TICK3T_API_URL } from '@/constants/api';
 import VoucherPresentation from './VoucherPresentation';
 import React,{useState} from 'react';
 import {View,Text,Pressable,Image,Alert} from 'react-native';
@@ -9,7 +10,7 @@ type Voucher={id:string;kind:string;redeemedAt:string|null;productSnapshot:{titl
 type Pending={id:string;expiresAt:string;voucher:{productSnapshot:{title:string};product:{merchant:{displayName:string}}}};
 type Wallet={owned:Voucher[];unclaimed:Voucher[];redemptionAvailable:boolean};
 
-const base='https://api.tick3t.club/gifts/retail-vouchers';
+const base=TICK3T_API_URL + '/gifts/retail-vouchers';
 export default function RetailVoucherWallet(){const {user}=useAuth();return user&&!user.id.startsWith('user-')?<WalletView key={user.id} userId={user.id}/>:null;}
 function WalletView({userId}:{userId:string}){
  const {colors:C}=useTheme();const [busy,B]=useState(false),[notice,N]=useState('');

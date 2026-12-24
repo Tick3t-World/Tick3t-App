@@ -9,27 +9,16 @@ export function canResellVaultCategory(category?: VaultItemCategory): boolean {
   return normalized === 'concert' || normalized === 'username';
 }
 
-export function calculateResaleProceeds(resalePrice: number, quantity: number, feeRate = 0.05): number {
-  return Math.round(resalePrice * quantity * (1 - feeRate) * 100) / 100;
-}
-
-export function calculateBalanceAfterWithdrawal(balance: number, amount: number): number {
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid withdrawal amount.');
-  if (amount > balance) throw new Error('Withdrawal amount exceeds your available balance.');
-  return Math.round((balance - amount) * 100) / 100;
-}
-
-export function prepareVaultHydration<T extends { id: string }>(
-  storedItems: T[] | null,
-  seedItems: T[],
-  seedMigrationComplete: boolean,
-): { items: T[]; shouldPersist: boolean } {
-  if (storedItems === null) return { items: seedItems, shouldPersist: true };
-  if (seedMigrationComplete) return { items: storedItems, shouldPersist: false };
-
-  const storedIds = new Set(storedItems.map(item => item.id));
-  return {
-    items: [...storedItems, ...seedItems.filter(item => !storedIds.has(item.id))],
-    shouldPersist: true,
-  };
+export function resaleEstimate(listing: {
+  resalePrice: number;
+  currency?: string;
+  resaleEstimate?: { platformFeeAmount: number; recipientAmount: number } | null;
+}) {
+  const estimate = listing.resaleEstimate;
+  if (!estimate || listing.currency !== 'USD') return null;
+  const { platformFeeAmount, recipientAmount } = estimate;
+  const amounts = [platformFeeAmount, recipientAmount, listing.resalePrice];
+  if (!amounts.every(value => Number.isFinite(value) && value >= 0 && Number(value.toFixed(2)) === value)) return null;
+  return Math.round(platformFeeAmount * 100) + Math.round(recipientAmount * 100) === Math.round(listing.resalePrice * 100)
+    ? estimate : null;
 }

@@ -1,17 +1,13 @@
-export type EventCategory =
-  | 'All'
-  | 'Music Festival'
-  | 'Art & Culture'
-  | 'Tech & Networking'
-  | 'Gaming'
-  | 'Beach Party'
-  | 'Fashion';
+import type { CatalogCategory } from '../context/eventCategories';
+export type EventCategory = 'All' | CatalogCategory;
 
 export interface TicketTier {
   id: string;
   name: string;
   price: number;
   perks: string[];
+  remainingSupply?: number;
+  currency?: string;
 }
 
 export interface Event {
@@ -26,14 +22,21 @@ export interface Event {
   attendees: number;
   category: EventCategory;
   available: number;
+  saleStatus?: 'open' | 'scheduled' | 'sold_out' | 'closed';
+  nextSaleAt?: string | null;
+  activeCapacity?: number;
+  resaleAvailable?: number;
   total: number;
   description: string;
   organizer: string;
+  organizerId?: string;
   isVerifiedOrganizer: boolean;
   tags: string[];
   amenities: string[];
   tiers: TicketTier[];
   featured?: boolean;
+  waitlistCount?: number;
+  currency?: string;
 }
 
 export type VaultItemCategory =
@@ -45,6 +48,12 @@ export type VaultItemCategory =
   | 'username';
 
 export interface PurchasedTicket {
+  eventStartsAt?: string | null;
+  listing?: { status: string; id: string; expiresAt?: string | null; askingPrice: number } | null;
+  transferUnlockAt?: string | null;
+  tonNftAddress?: string | null;
+  admissionStatus?: string;
+  ticketArtworkPath?: string | null;
   id: string;
   eventId: string;
   eventTitle: string;
@@ -69,6 +78,9 @@ export interface PurchasedTicket {
 }
 
 export interface MarketplaceListing {
+  expiresAt?: string | null;
+  eventStartsAt?: string | null;
+  createdAt?: string;
   id: string;
   eventId: string;
   eventTitle: string;
@@ -100,12 +112,14 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  role: 'user' | 'organizer';
+  role: 'user' | 'organizer' | 'admin';
   isVerified: boolean;
   bannerImage?: string;
 }
 
 export type NotificationType =
+  | 'account'
+  | 'offer_update'
   | 'event_reminder'
   | 'offer_received'
   | 'listing_sold'

@@ -1,3 +1,4 @@
+import { categoryTiles } from '@/context/eventCategories';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, TextInput,
@@ -18,46 +19,13 @@ import { EventCategory } from '@/types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_W = (SCREEN_WIDTH - 36 - 10) / 2;
 
-const HERO_SLIDES = [
-  {
-    id: '1',
-    title: 'Bass Drop Festival 2026',
-    description: 'The hottest DJs and producers for a night of non-stop dancing under the Miami stars.',
-    date: 'AUG 15, 2026', time: '9:00 PM', venue: 'Miami Beach Arena',
-    category: 'Music Festival',
-    image: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=900&h=700&fit=crop',
-  },
-  {
-    id: '3',
-    title: 'Tech Innovation Summit',
-    description: 'The premier tech conference — founders, investors, and engineers shaping the future.',
-    date: 'AUG 29, 2026', time: '9:00 AM', venue: 'Silicon Valley Convention Center',
-    category: 'Tech & Networking',
-    image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=900&h=700&fit=crop',
-  },
-  {
-    id: '6',
-    title: 'Fashion Week Gala',
-    description: 'Runway shows, designer meet-and-greets, and exclusive after-parties in Manhattan.',
-    date: 'OCT 18, 2026', time: '8:00 PM', venue: 'Manhattan Design Center',
-    category: 'Fashion',
-    image: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=900&h=700&fit=crop',
-  },
-];
-
-const CATEGORIES = [
-  { label: 'Music', tagline: 'Concerts & festivals', image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&h=300&fit=crop', cat: 'Music Festival' as EventCategory },
-  { label: 'Art', tagline: 'Galleries & showcases', image: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', cat: 'Art & Culture' as EventCategory },
-  { label: 'Tech', tagline: 'Conferences & summits', image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400&h=300&fit=crop', cat: 'Tech & Networking' as EventCategory },
-  { label: 'Gaming', tagline: 'Esports & championships', image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400&h=300&fit=crop', cat: 'Gaming' as EventCategory },
-];
-
 const DEFAULT_FILTERS: FilterState = { location: '', categories: [], dateFilter: 'Any time', minPrice: '', maxPrice: '' };
 
 export default function DiscoverScreen() {
   const { colors: C, isDark } = useTheme();
   const router = useRouter();
-  const { events, watchlist, toggleWatchlist, unreadCount } = useApp();
+  const { events, discoveryStatus, retryDiscovery, watchlist, savedState, unreadCount } = useApp();
+  const tiles = useMemo(() => categoryTiles(events), [events]);
   const savedCount = watchlist.size;
   const [showingSaved, setShowingSaved] = useState(false);
   const [notifVisible, setNotifVisible] = useState(false);
@@ -69,6 +37,7 @@ export default function DiscoverScreen() {
   const [activeFilters, setActiveFilters] = useState<FilterState>(DEFAULT_FILTERS);
 
   // Hero slider
+  const featured = useMemo(() => events.filter(event => event.featured).slice(0, 5), [events]);
   const [slide, setSlide] = useState(0);
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
@@ -80,11 +49,12 @@ export default function DiscoverScreen() {
     setTimeout(() => setSlide(next), 280);
   };
   useEffect(() => {
-    const id = setInterval(() => goTo((slide + 1) % HERO_SLIDES.length), 6000);
+    if (featured.length < 2) return;
+    const id = setInterval(() => goTo((slide + 1) % featured.length), 6000);
     return () => clearInterval(id);
-  }, [slide]);
+  }, [slide, featured.length]);
 
-  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available < 100), [events]);
+  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available * 10 <= (e.activeCapacity ?? e.total) * 3), [events]);
   const trending = useMemo(() => events.filter(e => e.available > 0 && e.attendees >= 800), [events]);
 
   // Apply all filters
@@ -96,9 +66,12 @@ export default function DiscoverScreen() {
       e.location.toLowerCase().includes(q) ||
       e.organizer.toLowerCase().includes(q)
     );
-    if (activeCategory) pool = pool.filter(e => e.category === activeCategory);
+    if (activeCategory && activeCategory !== 'All') pool = pool.filter(e => e.category === activeCategory);
     if (activeFilters.location) pool = pool.filter(e => e.location.toLowerCase().includes(activeFilters.location.toLowerCase()));
     if (activeFilters.categories.length) pool = pool.filter(e => activeFilters.categories.includes(e.category));
+    if (activeFilters.minPrice || activeFilters.maxPrice) {
+      pool = pool.filter(e => e.saleStatus !== 'scheduled' && e.saleStatus !== 'closed');
+    }
     if (activeFilters.minPrice) pool = pool.filter(e => e.price >= Number(activeFilters.minPrice));
     if (activeFilters.maxPrice) pool = pool.filter(e => e.price <= Number(activeFilters.maxPrice));
     // Date filter
@@ -165,9 +138,16 @@ export default function DiscoverScreen() {
     (activeFilters.minPrice || activeFilters.maxPrice ? 1 : 0);
 
   const showingResults = (searchQuery.length > 0 || activeCategory !== null || hasActiveFilters) && !showingSaved;
-  const current = HERO_SLIDES[slide];
+  const current = featured[slide] ?? featured[0];
 
   // Saved events list
+  function browseAll() {
+    setShowingSaved(false);
+    setSearchQuery('');
+    setActiveFilters(DEFAULT_FILTERS);
+    setActiveCategory('All');
+    scrollRef.current?.scrollTo({ y: 360, animated: true });
+  }
   const savedEvents = useMemo(() => events.filter(e => watchlist.has(e.id)), [events, watchlist]);
 
   return (
@@ -179,7 +159,7 @@ export default function DiscoverScreen() {
         {/* ── Hero slideshow (full-bleed, search bar is sticky outside) ──── */}
         <View style={styles.heroWrap}>
           {/* Background images */}
-          {HERO_SLIDES.map((s, i) => (
+          {featured.map((s, i) => !!s.image && (
             <Image key={s.id} source={{ uri: s.image }}
               style={[StyleSheet.absoluteFillObject, { opacity: i === slide ? 1 : 0 }]}
               resizeMode="cover"
@@ -200,7 +180,7 @@ export default function DiscoverScreen() {
           </View>
 
           {/* ── Slide event info ─────────────────────────────────────────── */}
-          <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
+          {current ? <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
             <View style={styles.heroCategoryBadge}>
               <Text style={styles.heroCategoryText}>{current.category}</Text>
             </View>
@@ -213,7 +193,7 @@ export default function DiscoverScreen() {
               </View>
               <View style={styles.heroMetaItem}>
                 <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.6)" />
-                <Text style={styles.heroMetaText}>{current.venue}</Text>
+                <Text style={styles.heroMetaText}>{current.location}</Text>
               </View>
             </View>
             <View style={styles.heroCTAs}>
@@ -222,34 +202,51 @@ export default function DiscoverScreen() {
               </Pressable>
               <Pressable
                 style={styles.ctaOutline}
-                onPress={() => scrollRef.current?.scrollTo({ y: 580, animated: true })}
+                onPress={browseAll}
               >
                 <Text style={styles.ctaOutlineText}>Browse Events</Text>
               </Pressable>
             </View>
-          </Animated.View>
+          </Animated.View> : <View style={styles.slideInfo}>
+            <Text style={styles.heroTitle}>Life happens live</Text>
+            <Pressable style={styles.ctaWhite} onPress={browseAll}>
+              <Text style={styles.ctaWhiteText}>Browse Events</Text>
+            </Pressable>
+          </View>}
 
           {/* Controls */}
-          <View style={styles.slideControls}>
+          {featured.length > 1 && <View style={styles.slideControls}>
             <View style={styles.slideArrows}>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + featured.length) % featured.length)}>
                 <Ionicons name="chevron-back" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % featured.length)}>
                 <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
             </View>
             <View style={styles.dotsRow}>
-              {HERO_SLIDES.map((_, i) => (
+              {featured.map((_, i) => (
                 <Pressable key={i} onPress={() => goTo(i)}>
                   <View style={[styles.dot, i === slide && styles.dotActive]} />
                 </Pressable>
               ))}
-              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(HERO_SLIDES.length).padStart(2, '0')}</Text>
+              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(featured.length).padStart(2, '0')}</Text>
             </View>
-          </View>
+          </View>}
         </View>
 
+        {discoveryStatus !== 'ready' || events.length === 0 ? (
+          <View style={styles.section}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text }}>
+              {discoveryStatus === 'error' ? 'Could not load events.' : discoveryStatus === 'loading' ? 'Loading events…' : 'No upcoming events yet.'}
+            </Text>
+            {discoveryStatus !== 'loading' && (
+              <Pressable accessibilityRole="button" onPress={retryDiscovery}>
+                <Text style={{ color: C.primary, paddingVertical: 14 }}>{discoveryStatus === 'error' ? 'Retry' : 'Refresh'}</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : <>
         {/* ── Saved events ──────────────────────────────────────────────────── */}
         {showingSaved && (
           <View style={styles.section}>
@@ -269,7 +266,11 @@ export default function DiscoverScreen() {
                 </Pressable>
               )}
             </View>
-            {savedEvents.length === 0 ? (
+            {savedState.status !== 'ready' ? (
+              <Pressable style={styles.savedEmptyBox} disabled={savedState.status === 'loading'} onPress={savedState.retry}>
+                <Text style={{ color: C.text }}>{savedState.status === 'error' ? 'Saved events unavailable. Tap to retry.' : 'Checking saved events…'}</Text>
+              </Pressable>
+            ) : savedEvents.length === 0 ? (
               <View style={styles.savedEmptyBox}>
                 <Ionicons name="heart-outline" size={52} color={C.textMuted} />
                 <Text style={[styles.savedEmptyTitle, { color: C.text }]}>No saved events yet</Text>
@@ -334,21 +335,21 @@ export default function DiscoverScreen() {
         ) : !showingSaved && (
           <>
             {/* ── Browse by Category ── */}
-            <View style={styles.section}>
+            {tiles.length > 0 && <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: C.text }]}>Browse by Category</Text>
               <View style={[styles.catGrid, { marginTop: 14 }]}>
-                {CATEGORIES.map(cat => (
-                  <Pressable key={cat.label} style={styles.catTile} onPress={() => setActiveCategory(cat.cat)}>
-                    <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                {tiles.map(cat => (
+                  <Pressable key={cat.label} style={[styles.catTile, { backgroundColor: C.primary }]} onPress={() => setActiveCategory(cat.label)}>
+                    {!!cat.image && <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />}
                     <View style={styles.catBottomScrim} />
                     <View style={styles.catContent}>
                       <Text style={styles.catLabel}>{cat.label}</Text>
-                      <Text style={styles.catTagline}>{cat.tagline}</Text>
+                      <Text style={styles.catTagline}>{cat.count} {cat.count === 1 ? 'event' : 'events'}</Text>
                     </View>
                   </Pressable>
                 ))}
               </View>
-            </View>
+            </View>}
 
             {/* ── Almost Sold Out ── */}
             {almostSoldOut.length > 0 && (
@@ -376,12 +377,12 @@ export default function DiscoverScreen() {
             )}
 
             {/* ── Trending Events ── */}
-            <View style={styles.section}>
+            {trending.length > 0 && <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: C.text }]}>Trending Events</Text>
               <Pressable
                   style={[styles.viewAllPill, { borderColor: C.border }]}
-                  onPress={() => { setSearchQuery(''); setActiveCategory(null); setActiveFilters(DEFAULT_FILTERS); scrollRef.current?.scrollTo({ y: 580, animated: true }); }}
+                  onPress={browseAll}
                 >
                   <Text style={[styles.viewAllText, { color: C.textSecondary }]}>View all</Text>
                 </Pressable>
@@ -389,13 +390,13 @@ export default function DiscoverScreen() {
               <View style={styles.twoCol}>
                 {trending.map(e => <EventCard key={e.id} event={e} variant="grid" />)}
               </View>
-            </View>
+            </View>}
 
             {/* ── See All CTA ── */}
             <View style={styles.ctaRow}>
               <Pressable
                 style={[styles.seeAllBtn, { backgroundColor: C.primary }]}
-                onPress={() => router.push('/(tabs)/marketplace')}
+                onPress={browseAll}
               >
                 <Ionicons name="calendar-outline" size={16} color="#fff" />
                 <Text style={styles.seeAllText}>See All Events</Text>
@@ -411,22 +412,22 @@ export default function DiscoverScreen() {
                 {[
                   {
                     icon: 'cube-outline' as const,
-                    title: 'NFT Tickets',
-                    desc: 'Every ticket lives on the TON blockchain — unforgeable, yours forever.',
+                    title: 'Ticket Vault',
+                    desc: 'Open your tickets and retrieve admission codes in your Vault.',
                     gradColors: ['#1a2a4a', '#0f1e35'] as [string, string],
                     accent: '#60A5FA',
                   },
                   {
                     icon: 'shield-checkmark-outline' as const,
-                    title: 'Secure Payments',
-                    desc: 'Encrypted checkout powered by Paynow for instant, safe transactions.',
+                    title: 'Saved Events',
+                    desc: 'Save events to find them again when you sign in.',
                     gradColors: ['#1a3a2a', '#0f2820'] as [string, string],
                     accent: '#34d399',
                   },
                   {
                     icon: 'storefront-outline' as const,
-                    title: 'Verified Resale',
-                    desc: 'Buy and sell tickets with confidence — every listing is identity-verified.',
+                    title: 'Ticket Resale',
+                    desc: 'Browse resale listings and make offers on available tickets.',
                     gradColors: ['#2a1a3a', '#1f1030'] as [string, string],
                     accent: '#a78bfa',
                   },
@@ -456,6 +457,7 @@ export default function DiscoverScreen() {
             <View style={{ height: 32 }} />
           </>
         )}
+        </>}
       </ScrollView>
 
       {/* ── Sticky search header (floats above ScrollView) ──────────────── */}

@@ -1,12 +1,13 @@
-import React from 'react';
+import { TicketArtwork } from '@/components/TicketArtwork';
+import React, { useEffect, useState } from 'react';
+import { authenticatedGet, authenticatedRequest } from '@/context/AuthContext';
 import {
-  View, Text, ScrollView, StyleSheet, Pressable, Image, Alert, Share, Platform,
+  View, Text, ScrollView, StyleSheet, Pressable, Image, Alert, Share, Platform, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
-import * as Clipboard from 'expo-clipboard';
 import { Colors } from '@/constants/colors';
 import { useApp } from '@/context/AppContext';
 import { formatPurchaseDate } from '@/utils/format';
@@ -17,6 +18,22 @@ export default function TicketDetailScreen() {
   const router = useRouter();
   const { getTicketById } = useApp();
   const ticket = getTicketById(id ?? '');
+
+  const [credential, setCredential] = useState<{id:string; payload:string; appleWalletAvailable?:boolean; googleWalletAvailable?:boolean} | null>(null);
+  const [qrError, setQrError] = useState('');
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setCredential(null);
+    setQrError('');
+    if (ticket?.id && ticket.status === 'upcoming') {
+      authenticatedGet<{payload:string; appleWalletAvailable?:boolean; googleWalletAvailable?:boolean}>('/tickets/'+encodeURIComponent(ticket.id)+'/qr')
+        .then(result => { if (active && result.payload) setCredential({id:ticket.id,...result}); })
+        .catch(() => { if (active) setQrError('Unable to retrieve admission code. Check your connection and retry.'); });
+    }
+    return () => { active = false; };
+  }, [ticket?.id, ticket?.status, attempt]);
 
   if (!ticket) {
     return (
@@ -35,26 +52,26 @@ export default function TicketDetailScreen() {
   const cancelled = ticket.status === 'cancelled';
   const statusColor = cancelled ? '#EF4444' : upcoming ? C.primary : '#64748B';
 
-  const qrData = JSON.stringify({
-    keyCode: ticket.keyCode,
-    event: ticket.eventTitle,
-    tier: ticket.tierName,
-    holder: ticket.holderName,
-    qty: ticket.quantity,
-    isNFT: ticket.isNFT,
-  });
+  const qrData = credential?.id === ticket.id && upcoming ? credential.payload : null;
 
-  const handleCopyCode = async () => {
+  async function addToWallet() {
+    if (!ticket || walletBusy || credential?.id !== ticket.id) return;
+    setWalletBusy(true);
     try {
-      await Clipboard.setStringAsync(ticket.keyCode);
-      Alert.alert('Copied!', `Key code ${ticket.keyCode} copied to clipboard.`);
-    } catch {
-      Alert.alert('Key Code', ticket.keyCode, [{ text: 'OK' }]);
+      const pass = await authenticatedRequest<{ url: string }>('/tickets/' + encodeURIComponent(ticket.id) + '/wallet/' + (Platform.OS === 'ios' ? 'apple' : 'google'), {});
+      if (Platform.OS === 'android' && !pass.url.startsWith('https://pay.google.com/gp/v/save/')) {
+        throw new Error('Invalid Google Wallet link.');
+      }
+      await Linking.openURL(pass.url).catch(() => { throw new Error('Please try opening Wallet again.'); });
+    } catch (error) {
+      Alert.alert('Could not open wallet pass', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setWalletBusy(false);
     }
-  };
+  }
 
   const handleShare = async () => {
-    const text = `🎟 ${ticket.eventTitle}\n${ticket.tierName} × ${ticket.quantity}\n📍 ${ticket.eventLocation}\n\nKey: ${ticket.keyCode}\n\nPowered by Tick3t — Own Your Access`;
+    const text = `🎟 ${ticket.eventTitle}\n${ticket.tierName} × ${ticket.quantity}\n📍 ${ticket.eventLocation}\n\nPowered by Tick3t — Own Your Access`;
     if (Platform.OS === 'web') {
       try { await (navigator as any).share?.({ text }); } catch {
         try { await (navigator as any).clipboard?.writeText(text); Alert.alert('Copied!', 'Ticket info copied to clipboard.'); }
@@ -64,21 +81,6 @@ export default function TicketDetailScreen() {
       await Share.share({ message: text });
     }
   };
-
-  const handleAddToWallet = (wallet: 'Apple Wallet' | 'Google Wallet') => {
-    Alert.alert(
-      `Add to ${wallet}`,
-      `Your ${wallet} pass is ready in this demo. Production pass issuing is not connected yet, so no external wallet will open.`,
-      [{ text: 'Got it' }],
-    );
-  };
-
-  const walletOptions: ('Apple Wallet' | 'Google Wallet')[] =
-    Platform.OS === 'ios'
-      ? ['Apple Wallet']
-      : Platform.OS === 'android'
-        ? ['Google Wallet']
-        : ['Apple Wallet', 'Google Wallet'];
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: C.background }]} edges={['top']}>
@@ -104,9 +106,9 @@ export default function TicketDetailScreen() {
             <View style={styles.imageContent}>
               <View style={styles.imageBadges}>
                 <View style={[styles.badge, { backgroundColor: statusColor + 'CC' }]}>
-                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : '✓ Attended'}</Text>
+                  <Text style={styles.badgeText}>{upcoming ? '🎟 Upcoming' : cancelled ? '× Cancelled' : ticket.admissionStatus === 'used' ? '✓ Attended' : 'Past'}</Text>
                 </View>
-                {ticket.isNFT && (
+                {ticket.isNFT && ticket.tonNftAddress && (
                   <View style={[styles.badge, { backgroundColor: '#6366F1CC' }]}>
                     <Text style={styles.badgeText}>⬡ NFT</Text>
                   </View>
@@ -125,23 +127,26 @@ export default function TicketDetailScreen() {
             <View style={[styles.circle, styles.circleRight, { backgroundColor: C.background }]} />
           </View>
 
+          <TicketArtwork path={ticket.ticketArtworkPath} />
           {/* QR section */}
           <View style={styles.qrSection}>
             <Text style={[styles.presentLabel, { color: C.textMuted }]}>PRESENT AT ENTRY</Text>
-            <View style={[styles.qrWrapper, { backgroundColor: '#fff', borderColor: C.border }]}>
-              <QRCode
-                value={qrData}
-                size={200}
-                color="#050C18"
-                backgroundColor="#fff"
-              />
-            </View>
-            {/* Tap to copy key code */}
-            <Pressable onPress={handleCopyCode} style={styles.keyCodeRow}>
-              <Text style={[styles.keyCode, { color: C.textMuted }]}>{ticket.keyCode}</Text>
-              <Ionicons name="copy-outline" size={14} color={C.textMuted} style={{ marginLeft: 6 }} />
-            </Pressable>
-            <Text style={[styles.tapHint, { color: C.textMuted }]}>Tap to copy key code</Text>
+            {qrData ? (
+              <View style={[styles.qrWrapper, { backgroundColor: '#fff', borderColor: C.border }]}>
+                <QRCode value={qrData} size={200} color="#050C18" backgroundColor="#fff" />
+              </View>
+            ) : (
+              <View>
+                <Text style={{color:C.textSecondary}}>{upcoming ? qrError || 'Loading secure admission code…' : 'Admission code unavailable for this ticket.'}</Text>
+                {upcoming && !!qrError && <Pressable onPress={() => setAttempt(n => n+1)}><Text style={{color:C.primary, padding:12}}>Retry</Text></Pressable>}
+              </View>
+            )}
+            {qrData && ((Platform.OS === 'ios' && credential?.appleWalletAvailable) ||
+              (Platform.OS === 'android' && credential?.googleWalletAvailable)) &&
+              <Pressable accessibilityRole="button" accessibilityState={{ disabled: walletBusy }}
+                disabled={walletBusy} onPress={() => void addToWallet()}>
+                <Text style={{ color: C.primary, fontWeight: '700', padding: 12 }}>{Platform.OS === 'ios' ? 'Add to Apple Wallet' : 'Add to Google Wallet'}</Text>
+              </Pressable>}
           </View>
 
           {/* Perforation */}
@@ -159,7 +164,7 @@ export default function TicketDetailScreen() {
               { label: 'QUANTITY', value: `×${ticket.quantity}` },
               { label: 'TOTAL PAID', value: `$${ticket.totalPaid}` },
               { label: 'PURCHASED', value: formatPurchaseDate(ticket.purchasedAt) },
-               { label: 'STATUS', value: cancelled ? 'Cancelled' : upcoming ? 'Active' : 'Used' },
+               { label: 'STATUS', value: cancelled ? 'Cancelled' : upcoming ? 'Active' : ticket.admissionStatus === 'used' ? 'Used' : 'Past' },
             ].map((row, i) => (
               <View key={i} style={[styles.detailRow, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
                 <Text style={[styles.detailLabel, { color: C.textMuted }]}>{row.label}</Text>
@@ -170,67 +175,21 @@ export default function TicketDetailScreen() {
         </View>
 
         {/* NFT info */}
-        {ticket.isNFT && (
+        {ticket.isNFT && ticket.tonNftAddress && (
           <View style={[styles.nftCard, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
             <Text style={[styles.nftTitle, { color: '#818CF8' }]}>⬡ NFT Ticket on TON Blockchain</Text>
             <Text style={[styles.nftDesc, { color: C.textSecondary }]}>
-              This ticket is a verified NFT secured on the TON blockchain. It is unique, tamper-proof, and transferable. Connect your TON wallet to claim full ownership.
+              TON address · {ticket.tonNftAddress}
             </Text>
-            <Pressable
-              style={[styles.walletBtn, { borderColor: '#6366F1' }]}
-              onPress={() => Alert.alert('Connect Wallet', 'TON wallet integration coming soon.')}
-            >
-              <Ionicons name="wallet-outline" size={14} color="#818CF8" />
-              <Text style={[styles.walletBtnText, { color: '#818CF8' }]}>Connect TON Wallet</Text>
-            </Pressable>
+
           </View>
         )}
 
-        {/* Device wallet actions */}
-        <View style={[styles.passCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <View style={styles.passHeader}>
-            <View style={[styles.passIcon, { backgroundColor: C.primary + '20' }]}>
-              <Ionicons name="phone-portrait-outline" size={20} color={C.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.passTitle, { color: C.text }]}>Keep your key close</Text>
-              <Text style={[styles.passDesc, { color: C.textMuted }]}>Save this ticket for quick access at the door.</Text>
-            </View>
-          </View>
-          <View style={styles.passActions}>
-            {walletOptions.map(wallet => (
-              <Pressable
-                key={wallet}
-                style={[
-                  styles.passButton,
-                  wallet === 'Apple Wallet'
-                    ? { backgroundColor: '#F8FAFC', borderColor: '#F8FAFC' }
-                    : { backgroundColor: '#1F2937', borderColor: '#374151' },
-                ]}
-                onPress={() => handleAddToWallet(wallet)}
-                testID={`add-to-${wallet === 'Apple Wallet' ? 'apple' : 'google'}-wallet`}
-              >
-                <Ionicons
-                  name={wallet === 'Apple Wallet' ? 'logo-apple' : 'logo-google'}
-                  size={16}
-                  color={wallet === 'Apple Wallet' ? '#050C18' : '#fff'}
-                />
-                <Text style={[styles.passButtonText, { color: wallet === 'Apple Wallet' ? '#050C18' : '#fff' }]}>
-                  Add to {wallet}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Text style={[styles.passDisclaimer, { color: C.textMuted }]}>
-            Demo pass only · Production wallet issuing is not connected
-          </Text>
-        </View>
-
         {/* Payment info */}
         <View style={[styles.payCard, { backgroundColor: C.card, borderColor: C.border }]}>
-          <Text style={[styles.payTitle, { color: C.textMuted }]}>🔒 Payment secured via Paynow</Text>
+          <Text style={[styles.payTitle, { color: C.textMuted }]}>Ticket payment information</Text>
           <Text style={[styles.payDesc, { color: C.textMuted }]}>
-            Your transaction is encrypted and verified. Receipt sent to {ticket.holderName}.
+            Payment details are managed by Tick3t.
           </Text>
         </View>
 
