@@ -198,6 +198,10 @@ export default function DiscoverScreen() {
             />
           ))}
 
+          {giftSlide && <View accessible={false} pointerEvents="none" style={{ position: 'absolute', top: 152, right: 24, width: 172, height: 104, borderRadius: 12, borderWidth: 1, borderColor: '#60a5fa', backgroundColor: '#102d4a', padding: 14, justifyContent: 'space-between', transform: [{ rotate: '-6deg' }] }}>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>Tick3t</Text>
+            <Text style={{ color: '#c4e3ff', fontSize: 11, letterSpacing: 2 }}>GIFT CARD</Text>
+          </View>}
           {/* Gradient scrims */}
           <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
             <LinearGradient
@@ -672,7 +676,7 @@ const styles = StyleSheet.create({
   stickyChipText: { fontSize: 11, fontWeight: '600', color: '#fff' },
 
   // ── Hero ─────────────────────────────────────────────────────────────────
-  heroWrap: { width: '100%', height: 480, position: 'relative' },
+  heroWrap: { width: '100%', height: 480, position: 'relative', backgroundColor: '#050c18' },
 
   slideInfo: { position: 'absolute', bottom: 52, left: 0, right: 0, paddingHorizontal: 20 },
   heroCategoryBadge: { alignSelf: 'flex-start', backgroundColor: 'rgba(22,163,74,0.9)', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 50, marginBottom: 10 },
