@@ -1,3 +1,11 @@
+import { useResaleRefresh } from '@/context/useResaleRefresh';
+import { suggestedOffer, validOffer, availableListings, listingDeadline, verifiedSellerCount } from '@/context/marketplaceData';
+import { categoryLabels } from '@/context/eventCategories';
+import { useQuery } from '@tanstack/react-query';
+import { openBrowserAsync } from 'expo-web-browser';
+import { TICK3T_API_URL } from '@/constants/api';
+import { clearCheckoutKey, durableCheckoutKey } from '@/components/retailCheckoutKey';
+import { authenticatedRequest } from "@/context/AuthContext";
 import React, { useState, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, Image, Alert,
@@ -11,7 +19,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useApp } from '@/context/AppContext';
 import { MarketplaceListing } from '@/context/AppContext';
 
-const CATEGORIES = ['All', 'Music Festival', 'Art & Culture', 'Tech & Networking', 'Gaming', 'Fashion', 'Username'];
+const CATEGORIES = ['All', ...Object.values(categoryLabels), 'Username'];
 const PRICE_RANGES = [
   { label: 'Any price', value: 'all' },
   { label: 'Under $100', value: 'under100' },
@@ -24,6 +32,36 @@ const SORT_OPTIONS = [
   { label: 'Price ↓', value: 'price-desc' },
 ];
 
+interface ResaleCheckout {
+  paymentId: string;
+  listingId: string;
+  offerId: string | null;
+  eventTitle: string;
+  status: 'pending' | 'completed' | 'failed' | 'reconciliation_required';
+  amount: string;
+  currency: string;
+  redirectUrl: string | null;
+}
+
+const resalePath = '/payments/smilepay/resale';
+const resaleScope = (id: string, minor: number, offerId?: string | null) =>
+  offerId ? `smilepay-resale-offer:${offerId}:${minor}` : `smilepay-resale:${id}:${minor}`;
+
+interface MarketplaceOffer {
+  id: string;
+  listingId: string;
+  eventTitle: string;
+  amount: string;
+  currency: string;
+  note: string | null;
+  direction: 'sent' | 'received';
+  status: string;
+  canAccept: boolean;
+  canReject: boolean;
+  canRelease: boolean;
+  canPay: boolean;
+}
+
 type MarketplaceViewMode = 'cards' | 'compact';
 
 function getPriceChange(listing: MarketplaceListing) {
@@ -34,9 +72,37 @@ function getPriceChange(listing: MarketplaceListing) {
 
 export default function MarketplaceScreen() {
   const { colors: C } = useTheme();
-  const { isAuthenticated } = useAuth();
-  const { marketplace, purchaseMarketplaceTicket, completeMarketplaceSale } = useApp();
+  const { isAuthenticated, user } = useAuth();
+  const { marketplace: catalog, marketplaceStatus, refreshMarketplace, syncMarketplace, refreshVault, cancelListing } = useApp();
+  const nextDeadline = catalog.reduce((next, row) => {
+    const end = listingDeadline(row);
+    return end > Date.now() ? Math.min(next, end) : next;
+  }, Infinity);
+  const now = useResaleRefresh(syncMarketplace, nextDeadline);
+  const marketplace = useMemo(() => availableListings(catalog, now), [catalog, now]);
   const router = useRouter();
+
+  const { data: availability } = useQuery({
+    queryKey: ['smilepay-availability'],
+    queryFn: async () => {
+      const response = await fetch(TICK3T_API_URL + '/payments/smilepay/availability');
+      return response.ok ? await response.json() as { sandbox: boolean } : { sandbox: false };
+    },
+    staleTime: 60_000,
+  });
+  const sandbox = availability?.sandbox === true;
+  const pending = useQuery({
+    queryKey: ['smile-resale-checkouts', user?.id], enabled: !!user && sandbox,
+    queryFn: () => authenticatedRequest<{ checkouts: ResaleCheckout[] }>(resalePath),
+  });
+
+  const offers = useQuery({
+    queryKey: ['marketplace-offers', user?.id], enabled: !!user,
+    queryFn: () => authenticatedRequest<{ offers: MarketplaceOffer[] }>('/marketplace/offers/mine'),
+    refetchInterval: 30_000,
+  });
+  const [offersExpanded, setOffersExpanded] = useState(false);
+  const [responding, setResponding] = useState(false);
 
   // Filters
   const [active, setActive] = useState('All');
@@ -63,6 +129,14 @@ export default function MarketplaceScreen() {
   const [offerNote, setOfferNote] = useState('');
   const [offerSent, setOfferSent] = useState(false);
   const [sendingOffer, setSendingOffer] = useState(false);
+
+  React.useEffect(() => {
+    if (marketplaceStatus === 'loading') return;
+    const current = (target: MarketplaceListing) => marketplace.some(row =>
+      row.id === target.id && row.createdAt === target.createdAt && row.resalePrice === target.resalePrice);
+    if (buyTarget && !buying && !buyDone && !current(buyTarget)) setBuyTarget(null);
+    if (offerItem && !sendingOffer && !offerSent && !current(offerItem)) setOfferItem(null);
+  }, [marketplaceStatus, marketplace, buyTarget, buying, buyDone, offerItem, sendingOffer, offerSent]);
 
   const filtered = useMemo(() => {
     let list = active === 'All' ? marketplace : marketplace.filter(l => l.eventCategory === active);
@@ -93,7 +167,7 @@ export default function MarketplaceScreen() {
     (active !== 'All' ? 1 : 0) +
     (sortBy !== 'newest' ? 1 : 0) +
     (priceRange !== 'all' ? 1 : 0);
-  const verifiedListingCount = marketplace.filter(listing => listing.sellerVerified).length;
+  const verifiedListingCount = verifiedSellerCount(marketplace);
   const currentSortLabel = SORT_OPTIONS.find(option => option.value === sortBy)?.label ?? 'Newest';
   const currentPriceLabel = PRICE_RANGES.find(option => option.value === priceRange)?.label ?? 'Any price';
 
@@ -131,30 +205,87 @@ export default function MarketplaceScreen() {
       Alert.alert('Your listing', 'Manage or cancel this listing from your Vault.');
       return;
     }
+    if (!sandbox || !listing.sandboxResaleEligible) {
+      Alert.alert('Paid checkout unavailable', 'This listing is unavailable for Smile&Pay sandbox checkout.');
+      return;
+    }
     requireAuth(() => setBuyTarget(listing));
   };
 
-  const handleDemoSale = async (listing: MarketplaceListing) => {
+  const handleCancelListing = async (listing: MarketplaceListing) => {
     try {
-      const proceeds = await completeMarketplaceSale(listing.id);
-      Alert.alert('Demo sale completed', `$${proceeds.toFixed(2)} in net proceeds was added to your Vault balance.`);
+      await cancelListing(listing.id);
     } catch (error) {
-      Alert.alert('Sale unavailable', error instanceof Error ? error.message : 'Please try again.');
+      Alert.alert('Listing could not be cancelled', error instanceof Error ? error.message : 'Please try again.');
     }
   };
 
   const closeBuyModal = () => { setBuyTarget(null); setBuyDone(false); };
 
-  const confirmBuy = async () => {
-    if (!buyTarget) return;
+  const checkResale = (paymentId: string) => authenticatedRequest<ResaleCheckout>(
+    resalePath + '/' + encodeURIComponent(paymentId) + '/check', {},
+  );
+
+  const runCheckout = async (action: () => Promise<ResaleCheckout>, openHosted: boolean, fromModal = false) => {
+    if (!user) return;
     setBuying(true);
     try {
-      await purchaseMarketplaceTicket(buyTarget);
-      setBuyDone(true);
-    } catch {
-      Alert.alert('Purchase failed', 'Something went wrong. Please try again.');
+      let checkout = await action();
+      if (openHosted && checkout.redirectUrl) {
+        await openBrowserAsync(checkout.redirectUrl);
+        checkout = await checkResale(checkout.paymentId);
+      }
+      if (checkout.status === 'completed' || checkout.status === 'failed') {
+        await clearCheckoutKey(user.id, resaleScope(checkout.listingId, Math.round(Number(checkout.amount) * 100), checkout.offerId)).catch(() => {});
+      }
+      if (checkout.status === 'completed') {
+        void refreshVault().catch(() => {});
+        if (fromModal) setBuyDone(true);
+        else router.push('/(tabs)/vault');
+      } else {
+        if (fromModal) closeBuyModal();
+        if (checkout.status === 'reconciliation_required') Alert.alert('Payment verified', 'Ticket transfer requires review.');
+        else if (checkout.status === 'failed') Alert.alert('Checkout ended', 'Payment failed or was cancelled.');
+        else Alert.alert('Payment pending', 'Return to Marketplace to check the payment.');
+      }
+    } catch (error) {
+      Alert.alert('Checkout unavailable', error instanceof Error ? error.message : 'Please try again.');
     } finally {
+      refreshMarketplace();
+      void pending.refetch();
+      void offers.refetch();
       setBuying(false);
+    }
+  };
+
+  const startResale = async (listingId: string, amount: number, offerId?: string) => {
+    if (!user) return;
+    const priceMinor = Math.round(amount * 100);
+    await runCheckout(async () => {
+      const checkoutKey = await durableCheckoutKey(user.id, resaleScope(listingId, priceMinor, offerId));
+      return authenticatedRequest(resalePath, { listingId, offerId, priceMinor, checkoutKey });
+    }, true, !offerId);
+  };
+
+  const confirmBuy = () => {
+    if (buyTarget) void startResale(buyTarget.id, buyTarget.resalePrice);
+  };
+
+  const respondToOffer = async (offer: MarketplaceOffer, action: 'accept' | 'reject' | 'release') => {
+    setResponding(true);
+    try {
+      const id = encodeURIComponent(offer.id);
+      if (action === 'reject') {
+        await authenticatedRequest(`/marketplace/${encodeURIComponent(offer.listingId)}/offers/${id}`, { action }, 'PATCH');
+      } else {
+        await authenticatedRequest(`/payments/smilepay/offers/${id}/${action}`, {});
+      }
+    } catch (error) {
+      Alert.alert('Offer could not be updated', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      refreshMarketplace();
+      void offers.refetch();
+      setResponding(false);
     }
   };
 
@@ -162,7 +293,7 @@ export default function MarketplaceScreen() {
     if (!buyTarget) return;
     try {
       await Share.share({
-        message: `🎟️ I'm going to ${buyTarget.eventTitle}!\n📅 ${buyTarget.eventDate} · 📍 ${buyTarget.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.app`,
+        message: `🎟️ I'm going to ${buyTarget.eventTitle}!\n📅 ${buyTarget.eventDate} · 📍 ${buyTarget.eventLocation}\n\nGet your ticket on Tick3t → https://tick3t.club/event/${encodeURIComponent(buyTarget.eventId)}`,
         title: `I'm attending ${buyTarget.eventTitle}`,
       });
     } catch { /* dismissed */ }
@@ -171,7 +302,7 @@ export default function MarketplaceScreen() {
   const handleOffer = (listing: MarketplaceListing) => {
     requireAuth(() => {
       setOfferItem(listing);
-      setOfferAmount(String(Math.round(listing.resalePrice * 0.9)));
+      setOfferAmount(suggestedOffer(listing.resalePrice, 90));
       setOfferNote('');
       setOfferSent(false);
     });
@@ -179,14 +310,23 @@ export default function MarketplaceScreen() {
 
   const submitOffer = async () => {
     const amount = Number(offerAmount);
-    if (!amount || amount <= 0) {
-      Alert.alert('Invalid amount', 'Please enter a valid offer amount.');
+    if (!validOffer(offerAmount)) {
+      Alert.alert('Invalid amount', 'Enter a positive USD amount with up to two decimal places.');
       return;
     }
+    if (!offerItem) return;
     setSendingOffer(true);
-    await new Promise(r => setTimeout(r, 1200));
-    setSendingOffer(false);
-    setOfferSent(true);
+    try {
+      await authenticatedRequest('/marketplace/' + encodeURIComponent(offerItem.id) + '/offer', {
+        offerAmount: amount, note: offerNote.trim() || undefined,
+      });
+      setOfferSent(true);
+      void offers.refetch();
+    } catch (error) {
+      Alert.alert('Offer could not be sent', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setSendingOffer(false);
+    }
   };
 
   const closeOfferModal = () => {
@@ -208,20 +348,19 @@ export default function MarketplaceScreen() {
         <View style={{ flex: 1 }}>
           <View style={styles.eyebrow}>
             <Ionicons name="shield-checkmark-outline" size={12} color={C.primary} />
-            <Text style={[styles.eyebrowText, { color: C.primary }]}>VERIFIED RESALE</Text>
+            <Text style={[styles.eyebrowText, { color: C.primary }]}>TICKET RESALE</Text>
           </View>
           <Text style={[styles.title, { color: C.text }]}>Marketplace</Text>
           <Text style={[styles.subtitle, { color: C.textSecondary }]}>
-            Authentic tickets from real fans.
+            Browse tickets listed for resale.
           </Text>
         </View>
-        <View style={[styles.liveBadge, { backgroundColor: C.primary + '22', borderColor: C.primary + '55' }]}>
-          <View style={[styles.liveDot, { backgroundColor: C.primary }]} />
-          <Text style={[styles.liveText, { color: C.primary }]}>LIVE</Text>
-        </View>
+        <Pressable accessibilityRole="button" onPress={refreshMarketplace} disabled={marketplaceStatus === 'loading'}>
+          <Text style={{ color: C.primary }}>{marketplaceStatus === 'loading' ? 'Loading…' : 'Refresh'}</Text>
+        </Pressable>
       </View>
 
-      <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border }]}>
+      {marketplaceStatus === 'ready' && <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border }]}>
         <View style={styles.marketStat}>
           <Text style={[styles.marketStatValue, { color: C.text }]}>{marketplace.length}</Text>
           <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>ACTIVE LISTINGS</Text>
@@ -231,8 +370,67 @@ export default function MarketplaceScreen() {
           <Text style={[styles.marketStatValue, { color: C.text }]}>{verifiedListingCount}</Text>
           <Text style={[styles.marketStatLabel, { color: C.textMuted }]}>VERIFIED SELLERS</Text>
         </View>
-      </View>
+      </View>}
 
+      {sandbox && user && (pending.data?.checkouts.length || pending.isError) ? (
+        <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border, flexDirection: 'column', gap: 8 }]}>
+          <Text style={{ color: C.text, fontWeight: '700' }}>Sandbox resale checkouts</Text>
+          {pending.isError && <Pressable onPress={() => void pending.refetch()}>
+            <Text style={{ color: C.primary }}>Could not load checkouts. Retry</Text>
+          </Pressable>}
+          <ScrollView style={{ maxHeight: 170 }}>
+            {pending.data?.checkouts.map(checkout => <View key={checkout.paymentId} style={{ gap: 6, marginVertical: 4 }}>
+              <Text style={{ color: C.text }}>{checkout.eventTitle} · {checkout.currency} {checkout.amount}</Text>
+              {checkout.status === 'reconciliation_required' ? <Text style={{ color: C.textMuted }}>Ticket transfer requires review.</Text> :
+                <View style={{ flexDirection: 'row', gap: 14 }}>
+                  {checkout.redirectUrl && <Pressable disabled={buying} onPress={() => void runCheckout(async () => checkout, true)}>
+                    <Text style={{ color: C.primary }}>Open Smile&Pay</Text>
+                  </Pressable>}
+                  <Pressable disabled={buying} onPress={() => void runCheckout(() => checkResale(checkout.paymentId), false)}>
+                    <Text style={{ color: C.primary }}>Check payment</Text>
+                  </Pressable>
+                </View>}
+            </View>)}
+          </ScrollView>
+        </View>
+      ) : null}
+      {user && (offers.isError || !!offers.data?.offers.length) && (
+        <View style={[styles.marketStats, { backgroundColor: C.card, borderColor: C.border, flexDirection: 'column', gap: 8 }]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: offersExpanded }}
+            onPress={() => setOffersExpanded(value => !value)}>
+            <Text style={{ color: C.text, fontWeight: '700' }}>My offers</Text>
+          </Pressable>
+          {offersExpanded && offers.isError && <Pressable onPress={() => void offers.refetch()}>
+            <Text style={{ color: C.primary }}>Could not load offers. Retry</Text>
+          </Pressable>}
+          {offersExpanded && <ScrollView nestedScrollEnabled style={{ maxHeight: 280 }}>
+            {offers.data?.offers.map(offer => <View key={offer.id} style={{ gap: 6, marginVertical: 6 }}>
+              <Text style={{ color: C.text }}>{offer.eventTitle} · {offer.currency} {offer.amount}</Text>
+              <Text style={{ color: C.textMuted, textTransform: 'capitalize' }}>{offer.direction} · {offer.status.replace(/_/g, ' ')}</Text>
+              {!!offer.note && <Text style={{ color: C.text }}>{offer.note}</Text>}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+                {sandbox && offer.canAccept && <Pressable accessibilityRole="button" disabled={responding} onPress={() => void respondToOffer(offer, 'accept')}>
+                  <Text style={{ color: C.primary }}>Accept offer</Text>
+                </Pressable>}
+                {offer.canReject && <Pressable accessibilityRole="button" disabled={responding} onPress={() => void respondToOffer(offer, 'reject')}>
+                  <Text style={{ color: C.primary }}>Reject offer</Text>
+                </Pressable>}
+                {offer.canRelease && <Pressable accessibilityRole="button" disabled={responding} onPress={() => void respondToOffer(offer, 'release')}>
+                  <Text style={{ color: C.primary }}>Release reservation</Text>
+                </Pressable>}
+                {sandbox && offer.canPay && <Pressable accessibilityRole="button" disabled={buying} onPress={() => {
+                  Alert.alert('Pay in sandbox', `${offer.eventTitle} · ${offer.currency} ${offer.amount}`, [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Continue', onPress: () => void startResale(offer.listingId, Number(offer.amount), offer.id) },
+                  ]);
+                }}>
+                  <Text style={{ color: C.primary }}>Review accepted offer</Text>
+                </Pressable>}
+              </View>
+            </View>)}
+          </ScrollView>}
+        </View>
+      )}
       {/* Search bar + Filter button */}
       <View style={styles.searchRow}>
         <View style={[styles.searchWrap, { backgroundColor: C.card, borderColor: C.border }]}>
@@ -318,11 +516,20 @@ export default function MarketplaceScreen() {
         <View style={[styles.banner, { backgroundColor: C.primary + '15', borderColor: C.primary + '40' }]}>
           <Ionicons name="shield-checkmark-outline" size={15} color={C.primary} />
           <Text style={[styles.bannerText, { color: C.primary }]}>
-            Ownership verified before purchase. Ticket transfer is protected end-to-end.
+            Check the event date, ticket type and asking price before buying.
           </Text>
         </View>
 
-        {filtered.length === 0 ? (
+        {marketplaceStatus !== 'ready' ? (
+          <View style={styles.empty}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text }}>
+              {marketplaceStatus === 'loading' ? 'Loading listings…' : 'Could not load resale listings.'}
+            </Text>
+            {marketplaceStatus === 'error' && <Pressable onPress={refreshMarketplace}>
+              <Text style={{ color: C.primary, padding: 12 }}>Retry</Text>
+            </Pressable>}
+          </View>
+        ) : filtered.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="pricetag-outline" size={48} color={C.textMuted} />
             <Text style={[styles.emptyTitle, { color: C.text }]}>No listings found</Text>
@@ -356,7 +563,7 @@ export default function MarketplaceScreen() {
                       {listing.eventDate} · {listing.city ?? listing.eventLocation}
                     </Text>
                     <Text style={[styles.compactMeta, { color: C.textSecondary }]} numberOfLines={1}>
-                      {listing.tierName} · @{listing.seller}
+                      {listing.tierName} · {listing.seller}
                     </Text>
                     <View style={styles.compactBottom}>
                       <View style={styles.compactPriceRow}>
@@ -366,12 +573,12 @@ export default function MarketplaceScreen() {
                         </Text>
                       </View>
                       {listing.ticketId ? (
-                        <Pressable style={[styles.compactAction, { backgroundColor: C.warning + '18' }]} onPress={() => handleDemoSale(listing)}>
-                          <Text style={[styles.compactActionText, { color: C.warning }]}>Simulate</Text>
+                        <Pressable style={[styles.compactAction, { backgroundColor: C.warning + '18' }]} onPress={() => handleCancelListing(listing)}>
+                          <Text style={[styles.compactActionText, { color: C.warning }]}>Cancel</Text>
                         </Pressable>
-                      ) : (
+                      ) : sandbox && listing.sandboxResaleEligible ? (
                         <View style={styles.compactActions}>
-                          <Pressable style={[styles.compactIconAction, { borderColor: C.border }]} onPress={() => handleOffer(listing)}>
+                          <Pressable style={[styles.compactIconAction, { borderColor: C.border }]} onPress={() => handleOffer(listing)} accessibilityRole="button" accessibilityLabel="Make an offer">
                             <Ionicons name="chatbubble-outline" size={14} color={C.textSecondary} />
                           </Pressable>
                           <Pressable style={[styles.compactAction, { backgroundColor: C.primary }]} onPress={() => handleBuy(listing)}>
@@ -379,7 +586,7 @@ export default function MarketplaceScreen() {
                             <Ionicons name="arrow-forward" size={13} color="#fff" />
                           </Pressable>
                         </View>
-                      )}
+                      ) : null}
                     </View>
                   </View>
                 </View>
@@ -408,8 +615,7 @@ export default function MarketplaceScreen() {
                       <View style={[styles.sellerTrust, { backgroundColor: C.primary + '15' }]}>
                         <Ionicons name="shield-checkmark" size={13} color={C.primary} />
                         <View>
-                          <Text style={[styles.sellerTrustLabel, { color: C.primary }]}>VERIFIED</Text>
-                          <Text style={[styles.sellerRating, { color: C.textSecondary }]}>★ {listing.sellerRating?.toFixed(1) ?? '4.8'}</Text>
+                          <Text style={[styles.sellerTrustLabel, { color: C.primary }]}>VERIFIED ORGANISER</Text>
                         </View>
                       </View>
                     )}
@@ -438,35 +644,20 @@ export default function MarketplaceScreen() {
                       </View>
                     </View>
                     <View style={styles.sellerSummary}>
-                      <Text style={[styles.sellerName, { color: C.text }]}>@{listing.seller}</Text>
+                      <Text style={[styles.sellerName, { color: C.text }]}>{listing.seller}</Text>
                       <Text style={[styles.ticketTier, { color: C.textMuted }]}>{listing.tierName} · Qty {listing.quantity}</Text>
                     </View>
                   </View>
 
-                  {(listing.views !== undefined || listing.ticketsSold !== undefined) && (
-                    <View style={[styles.demandRow, { borderTopColor: C.border }]}>
-                      <View style={styles.demandItem}>
-                        <Ionicons name="eye-outline" size={13} color={C.textMuted} />
-                        <Text style={[styles.demandText, { color: C.textMuted }]}>{listing.views ?? 0} views</Text>
-                      </View>
-                      <View style={styles.demandItem}>
-                        <Ionicons name="people-outline" size={13} color={C.textMuted} />
-                        <Text style={[styles.demandText, { color: C.textMuted }]}>
-                          {listing.ticketsSold ?? 0}/{listing.totalTickets ?? 0} sold
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-
                   {listing.ticketId ? (
                     <Pressable
                       style={[styles.manageListingBtn, { backgroundColor: C.warning + '18', borderColor: C.warning + '55' }]}
-                      onPress={() => handleDemoSale(listing)}
+                      onPress={() => handleCancelListing(listing)}
                     >
                       <Ionicons name="person-circle-outline" size={15} color={C.warning} />
-                      <Text style={[styles.manageListingText, { color: C.warning }]}>Simulate Sale</Text>
+                      <Text style={[styles.manageListingText, { color: C.warning }]}>Cancel listing</Text>
                     </Pressable>
-                  ) : (
+                  ) : sandbox && listing.sandboxResaleEligible ? (
                     <View style={styles.cardActions}>
                         <Pressable
                           style={[styles.offerBtn, { borderColor: C.border, backgroundColor: C.surface }]}
@@ -483,7 +674,7 @@ export default function MarketplaceScreen() {
                           <Ionicons name="arrow-forward" size={14} color="#fff" />
                         </Pressable>
                     </View>
-                  )}
+                  ) : <Text style={{ color: C.textMuted }}>Paid checkout unavailable</Text>}
                 </View>
               </View>
             );
@@ -624,7 +815,7 @@ export default function MarketplaceScreen() {
                 <Text style={[styles.successDesc, { color: C.textMuted }]}>
                   Your ticket for{' '}
                   <Text style={{ color: C.text, fontWeight: '700' }}>{buyTarget?.eventTitle}</Text>
-                  {' '}is secured in your Vault as an NFT.
+                  {' '}is in your Vault.
                 </Text>
                 <Pressable
                   style={[styles.shareBtn, { backgroundColor: '#22c55e' }]}
@@ -684,14 +875,14 @@ export default function MarketplaceScreen() {
                       <View style={[styles.buyPriceDivider, { backgroundColor: C.border }]} />
                       <View style={styles.buyPriceItem}>
                         <Text style={[styles.buyPriceLabel, { color: C.textMuted }]}>Seller</Text>
-                        <Text style={[styles.buyPriceValue, { color: C.text }]}>@{buyTarget.seller}</Text>
+                        <Text style={[styles.buyPriceValue, { color: C.text }]}>{buyTarget.seller}</Text>
                       </View>
                     </View>
 
                     <View style={[styles.buyTrustRow, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
                       <Ionicons name="shield-checkmark-outline" size={14} color="#818CF8" />
                       <Text style={[styles.buyTrustText, { color: '#818CF8' }]}>
-                        Secured via Paynow · NFT transferred on TON blockchain
+                        Smile&Pay sandbox · Ticket transfers after payment verification
                       </Text>
                     </View>
                   </>
@@ -714,7 +905,7 @@ export default function MarketplaceScreen() {
                       ? <ActivityIndicator size="small" color="#fff" />
                       : <>
                           <Ionicons name="bag-check-outline" size={16} color="#fff" />
-                          <Text style={styles.confirmBuyText}>Buy Now · ${buyTarget?.resalePrice}</Text>
+                          <Text style={styles.confirmBuyText}>Pay in sandbox · {buyTarget?.currency ?? 'USD'} {buyTarget?.resalePrice.toFixed(2)}</Text>
                         </>
                     }
                   </Pressable>
@@ -749,7 +940,7 @@ export default function MarketplaceScreen() {
                 <Text style={[styles.successDesc, { color: C.textMuted }]}>
                   Your offer of{' '}
                   <Text style={{ color: C.primary, fontWeight: '700' }}>${offerAmount}</Text>
-                  {' '}has been sent to @{offerItem?.seller}. You'll be notified if they accept.
+                  {' '}has been sent to {offerItem?.seller}. Check My offers for updates.
                 </Text>
                 <Pressable style={[styles.doneBtn, { backgroundColor: C.primary }]} onPress={closeOfferModal}>
                   <Text style={styles.doneBtnText}>Done</Text>
@@ -779,7 +970,7 @@ export default function MarketplaceScreen() {
                     style={[styles.offerInput, { color: C.text }]}
                     placeholder="0"
                     placeholderTextColor={C.textMuted}
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     value={offerAmount}
                     onChangeText={setOfferAmount}
                     autoFocus
@@ -788,7 +979,7 @@ export default function MarketplaceScreen() {
 
                 {offerItem && (
                   <Text style={[styles.offerHint, { color: C.textMuted }]}>
-                    Suggested: ${Math.round(offerItem.resalePrice * 0.85)}–${Math.round(offerItem.resalePrice * 0.95)}
+                    Suggested: ${suggestedOffer(offerItem.resalePrice, 85)}–${suggestedOffer(offerItem.resalePrice, 95)}
                   </Text>
                 )}
 
@@ -895,7 +1086,6 @@ const styles = StyleSheet.create({
   listedAge: { fontSize: 9, fontWeight: '600', marginTop: 3 },
   sellerTrust: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 6 },
   sellerTrustLabel: { fontSize: 8, fontWeight: '900', letterSpacing: 0.6 },
-  sellerRating: { fontSize: 9, fontWeight: '800', marginTop: 1 },
   eventFacts: { gap: 5, marginTop: 12 },
   factRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 },

@@ -78,7 +78,7 @@ export default function SignUpScreen() {
 
             <View style={[styles.card, { backgroundColor: 'rgba(13,27,46,0.95)', borderColor: 'rgba(255,255,255,0.08)' }]}>
               <Text style={styles.heading}>Create account</Text>
-              <Text style={styles.subheading}>Join thousands of event-goers on Tick3t</Text>
+              <Text style={styles.subheading}>Discover events and keep your tickets in one place</Text>
 
               <Field icon="person-outline" placeholder="Full name" value={name} onChangeText={setName} autoCapitalize="words" />
               <Field icon="mail-outline" placeholder="Email address" value={email} onChangeText={setEmail} keyboardType="email-address" />
@@ -127,7 +127,7 @@ export default function SignUpScreen() {
               {/* NFT note */}
               <View style={styles.nftNote}>
                 <Ionicons name="shield-checkmark-outline" size={14} color="rgba(129,140,248,0.7)" />
-                <Text style={styles.nftNoteText}>Every ticket you buy is an NFT on the TON blockchain</Text>
+                <Text style={styles.nftNoteText}>Find your issued tickets and admission codes in the Vault.</Text>
               </View>
             </View>
 

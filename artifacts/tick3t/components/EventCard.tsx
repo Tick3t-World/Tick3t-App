@@ -1,9 +1,9 @@
 import React, { useState, useRef, useCallback } from 'react';
-import { View, Text, Image, Pressable, StyleSheet, Dimensions, Animated } from 'react-native';
+import { Alert, View, Text, Image, Pressable, StyleSheet, Dimensions, Animated } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
-import { useApp, MOCK_ORGANIZERS } from '@/context/AppContext';
+import { useApp } from '@/context/AppContext';
 import { Event } from '@/types';
 import { getAvailabilityPercent } from '@/utils/format';
 
@@ -18,9 +18,13 @@ interface EventCardProps {
 export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   const router = useRouter();
   const { colors: C } = useTheme();
-  const soldOut = event.available === 0;
-  const availPct = getAvailabilityPercent(event.available, event.total);
-  const almostGone = !soldOut && availPct >= 70;
+  const paused = event.saleStatus === 'scheduled' || event.saleStatus === 'closed';
+  const soldOut = !paused && event.available === 0;
+  const availability = paused ? (event.saleStatus === 'scheduled' ? 'Sales scheduled' : 'Sales closed')
+    : soldOut ? 'Sold out' : null;
+  const capacity = event.activeCapacity ?? event.total;
+  const availPct = getAvailabilityPercent(event.available, capacity);
+  const almostGone = event.available > 0 && capacity > 0 && event.available * 10 <= capacity * 3;
   const trending = event.attendees > 1000;
 
   // Heart animation
@@ -33,21 +37,10 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
   }, [heartScale]);
 
   // Following & social proof
-  const { followedOrganizers, connectedSocials, getWaitlistCount, watchlist, toggleWatchlist } = useApp();
+  const { followedOrganizers, getWaitlistCount, savedState, watchlist, toggleWatchlist } = useApp();
   const isSaved = watchlist.has(event.id);
-  const waitlistCount = getWaitlistCount(event.id);
-  const org = MOCK_ORGANIZERS[event.organizer];
-  const isFollowing = followedOrganizers.has(event.organizer);
-  let mutualNames: string[] = [];
-  let mutualIcon = '';
-  for (const platform of Object.keys(connectedSocials)) {
-    const names = (org?.mutuals as Record<string, string[]> | undefined)?.[platform] ?? [];
-    if (names.length > 0) { mutualNames = names; mutualIcon = platform === 'instagram' ? '📸' : '𝕏'; break; }
-  }
-  const mutualText = mutualNames.length === 0 ? null
-    : mutualNames.length === 1 ? `${mutualIcon} ${mutualNames[0]} follows this organizer`
-    : mutualNames.length === 2 ? `${mutualIcon} ${mutualNames[0]} & ${mutualNames[1]} follow this organizer`
-    : `${mutualIcon} ${mutualNames[0]}, ${mutualNames[1]} & ${mutualNames.length - 2} others follow this`;
+  const waitlistCount = getWaitlistCount(event.id) ?? 0;
+  const isFollowing = followedOrganizers.has(event.organizerId ?? "");
 
   // ── FEATURED ──────────────────────────────────────────────────────────────
   if (variant === 'featured') {
@@ -58,11 +51,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.featuredHeart}
-          onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+          disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={8}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-            <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={22} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+            <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={22} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
           </Animated.View>
         </Pressable>
         <View style={styles.featuredContent}>
@@ -75,7 +68,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
                 <Text style={styles.badgeText}>✓ Following</Text>
               </View>
             )}
-            {trending && !soldOut && (
+            {trending && !availability && (
               <View style={[styles.badge, { backgroundColor: 'rgba(249,115,22,0.9)' }]}>
                 <Text style={styles.badgeText}>🔥 Trending</Text>
               </View>
@@ -89,13 +82,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           <Text style={styles.featuredTitle} numberOfLines={2}>{event.title}</Text>
           <Text style={styles.featuredMeta}>{event.date} · {event.time}</Text>
           <Text style={styles.featuredMeta}>📍 {event.location}</Text>
-          {mutualText && (
-            <Text style={styles.featuredMutual} numberOfLines={1}>{mutualText}</Text>
-          )}
+
           <View style={styles.featuredFooter}>
             <Text style={styles.featuredAttendees}>{event.attendees.toLocaleString()} going</Text>
             <View style={[styles.priceChip, { backgroundColor: C.primary }]}>
-              <Text style={styles.priceChipText}>From ${event.price}</Text>
+              <Text style={styles.priceChipText}>{availability ?? `From $${event.price}`}</Text>
             </View>
           </View>
         </View>
@@ -116,7 +107,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
             <View style={[styles.smallBadge, { backgroundColor: 'rgba(5,12,24,0.75)' }]}>
               <Text style={styles.smallBadgeText}>{event.category}</Text>
             </View>
-            {trending && !soldOut && (
+            {trending && !availability && (
               <View style={[styles.smallBadge, { backgroundColor: 'rgba(249,115,22,0.85)' }]}>
                 <Text style={styles.smallBadgeText}>🔥</Text>
               </View>
@@ -130,11 +121,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
           {/* Heart save button */}
           <Pressable
             style={styles.gridHeart}
-            onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+            disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
             hitSlop={6}
           >
             <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-              <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={16} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+              <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={16} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
             </Animated.View>
           </Pressable>
           {soldOut && (
@@ -163,10 +154,10 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
               {event.attendees >= 1000 ? `${(event.attendees / 1000).toFixed(1)}k` : event.attendees} going
             </Text>
             <Text style={[styles.gridPrice, { color: soldOut ? C.textMuted : C.primary }]}>
-              {soldOut ? 'Resale' : `$${event.price}`}
+              {availability ?? `$${event.price}`}
             </Text>
           </View>
-          {!soldOut && (
+          {!availability && (
             <View style={[styles.availBar, { backgroundColor: C.border }]}>
               <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#EF4444' : C.primary }]} />
             </View>
@@ -187,11 +178,11 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         {/* Heart save button */}
         <Pressable
           style={styles.listHeart}
-          onPress={() => { pulsHeart(); toggleWatchlist(event.id); }}
+          disabled={savedState.status === 'loading'} accessibilityLabel={savedState.status === 'error' ? 'Retry saved events' : isSaved ? 'Remove saved event' : 'Save event'} onPress={() => { if (savedState.status === 'error') return savedState.retry(); pulsHeart(); void toggleWatchlist(event.id).catch(() => Alert.alert("Could not update saved events")); }}
           hitSlop={6}
         >
           <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-            <Ionicons name={isSaved ? 'heart' : 'heart-outline'} size={20} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
+            <Ionicons name={savedState.status === 'error' ? 'refresh' : savedState.status === 'loading' ? 'ellipsis-horizontal' : isSaved ? 'heart' : 'heart-outline'} size={20} color={isSaved ? '#F87171' : 'rgba(255,255,255,0.85)'} />
           </Animated.View>
         </Pressable>
       </View>
@@ -205,7 +196,7 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
               <Text style={[styles.smallBadgeText, { color: '#22c55e' }]}>✓ Following</Text>
             </View>
           )}
-          {trending && !soldOut && (
+          {trending && !availability && (
             <View style={[styles.smallBadge, { backgroundColor: '#F9731622', borderWidth: 1, borderColor: '#F9731655' }]}>
               <Text style={[styles.smallBadgeText, { color: '#F97316' }]}>🔥 Trending</Text>
             </View>
@@ -235,17 +226,15 @@ export default function EventCard({ event, variant = 'list' }: EventCardProps) {
         <View style={styles.listFooter}>
           <Text style={[styles.listAttendees, { color: C.textMuted }]}>{event.attendees.toLocaleString()} going</Text>
           <Text style={[styles.listPrice, { color: soldOut ? C.textMuted : C.primary }]}>
-            {soldOut ? 'Resale only' : `From $${event.price}`}
+            {availability ?? `From $${event.price}`}
           </Text>
         </View>
-        {!soldOut && (
+        {!availability && (
           <View style={[styles.availBar, { backgroundColor: C.border, marginTop: 10 }]}>
             <View style={[styles.availFill, { width: `${availPct}%`, backgroundColor: almostGone ? '#EF4444' : C.primary }]} />
           </View>
         )}
-        {mutualText && (
-          <Text style={[styles.listMutual, { color: C.textMuted }]} numberOfLines={1}>{mutualText}</Text>
-        )}
+
       </View>
     </Pressable>
   );

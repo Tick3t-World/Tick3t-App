@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getUnreadNotificationCount,
+  notificationBatches, normalizeNotice,
   restoreNotifPrefs,
 } from './notificationUtils.ts';
 
@@ -49,4 +50,23 @@ test('restoring malformed notification preferences falls back to safe defaults',
   const restoredPrefs = restoreNotifPrefs('{not valid json');
 
   assert.deepEqual(restoredPrefs, defaultPrefs);
+});
+test('server notices have safe presentation and preserve ticket and event destinations', () => {
+  const row = { id: 'n', title: 'A', body: 'B', createdAt: '2026-12-13', readAt: null };
+  for (const type of ['ticket_purchased', 'organizer_verified', 'payout_processed', 'scan_flagged', 'future_type', '__proto__']) {
+    const item = normalizeNotice({ ...row, type });
+    assert.equal(item.type, 'account');
+    assert.equal(getUnreadNotificationCount([item], defaultPrefs), 1);
+  }
+  const offers = ['offer_accepted', 'offer_rejected'].map(type => normalizeNotice({ ...row, type }));
+  assert.equal(getUnreadNotificationCount(offers, { ...defaultPrefs, resale: false }), 0);
+  assert.equal(normalizeNotice({ ...row, type: 'ticket_transferred', dataJson: { ticketId: 'a/b' } }).deepLink, '/ticket/a%2Fb');
+  assert.equal(normalizeNotice({ ...row, type: 'event_published', dataJson: { eventId: 'ev' } }).deepLink, '/event/ev');
+});
+
+test('legacy and current dismissal selections are deduplicated and sent in bounded batches', () => {
+  const ids = Array.from({ length: 201 }, (_, i) => 'id' + i);
+  const batches = notificationBatches([...ids, ...ids, null, '', 123, 'x'.repeat(129)]);
+  assert.deepEqual(batches.map(batch => batch.length), [100, 100, 1]);
+  assert.deepEqual(batches.flat(), ids);
 });

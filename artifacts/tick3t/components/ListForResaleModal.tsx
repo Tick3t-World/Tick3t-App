@@ -1,3 +1,4 @@
+import { authenticatedRequest } from '@/context/AuthContext';
 import React, { useState } from 'react';
 import {
   Modal, View, Text, TextInput, Pressable, StyleSheet, KeyboardAvoidingView, Platform,
@@ -9,7 +10,7 @@ interface ListForResaleModalProps {
   visible: boolean;
   ticket: PurchasedTicket | null;
   onClose: () => void;
-  onConfirm: (ticket: PurchasedTicket, price: number) => void;
+  onConfirm: (ticket: PurchasedTicket, price: number) => Promise<void>;
 }
 
 export default function ListForResaleModal({ visible, ticket, onClose, onConfirm }: ListForResaleModalProps) {
@@ -19,22 +20,36 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
   const category = ticket?.category ?? 'concert';
   const canResell = category === 'concert' || category === 'username';
 
-  const handleConfirm = () => {
-    const num = parseFloat(price);
-    if (!price || isNaN(num) || num <= 0) {
-      setError('Please enter a valid price.');
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{ askingPrice: number; currency: string; platformFeeAmount: number; recipientAmount: number }>();
+  const handleConfirm = async () => {
+    if (busy || !ticket || !canResell) return;
+    const askingPrice = Number(price);
+    if (!/^\d+(?:\.\d{1,2})?$/.test(price.trim()) || askingPrice <= 0 || askingPrice > 99999999.99) {
+      setError('Enter a positive USD price with up to two decimal places.');
       return;
     }
-    if (ticket && num < ticket.tierPrice * 0.5) {
-      setError(`Minimum resale price is $${(ticket.tierPrice * 0.5).toFixed(0)} (50% of original).`);
-      return;
-    }
+    setBusy(true);
     setError('');
-    setPrice('');
-    if (ticket && canResell) onConfirm(ticket, num);
+    try {
+      if (preview?.askingPrice === askingPrice) {
+        await onConfirm(ticket, askingPrice);
+      } else {
+        const result = await authenticatedRequest<NonNullable<typeof preview>>('/marketplace/resale-preview', { askingPrice });
+        if (result.currency !== 'USD' || result.askingPrice !== askingPrice ||
+            !Number.isFinite(result.platformFeeAmount) || !Number.isFinite(result.recipientAmount)) throw new Error();
+        setPreview(result);
+      }
+    } catch (err) {
+      setError(preview ? 'Listing unconfirmed. Refresh your Vault before retrying.' : 'Fee preview unavailable. Try again.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleClose = () => {
+    if (busy) return;
+    setPreview(undefined);
     setPrice('');
     setError('');
     onClose();
@@ -42,7 +57,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
 
   if (!ticket || !canResell) return null;
 
-  const suggested = ticket.tierPrice * 1.1;
+
   const itemLabel = category === 'username' ? 'Username' : 'Ticket';
 
   return (
@@ -62,11 +77,6 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
               <Text style={[styles.infoLabel, { color: C.textMuted }]}>Original price</Text>
               <Text style={[styles.infoValue, { color: C.text }]}>${ticket.tierPrice}</Text>
             </View>
-            <View style={[styles.infoRow, { backgroundColor: C.background, borderColor: C.border }]}>
-              <Text style={[styles.infoLabel, { color: C.textMuted }]}>Suggested resale price</Text>
-              <Text style={[styles.infoValue, { color: Colors.dark.primary }]}>${suggested.toFixed(0)}</Text>
-            </View>
-
             {/* Price input */}
             <Text style={[styles.inputLabel, { color: C.textSecondary }]}>Your resale price (USD)</Text>
             <View style={[styles.inputWrapper, { borderColor: error ? '#EF4444' : C.border, backgroundColor: C.background }]}>
@@ -74,8 +84,9 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
               <TextInput
                 style={[styles.input, { color: C.text }]}
                 value={price}
-                onChangeText={t => { setPrice(t); setError(''); }}
-                placeholder={`${suggested.toFixed(0)}`}
+                editable={!busy}
+                onChangeText={t => { setPreview(undefined); setPrice(t); setError(''); }}
+                placeholder="0.00"
                 placeholderTextColor={C.textMuted}
                 keyboardType="decimal-pad"
                 autoFocus
@@ -86,7 +97,7 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
             {/* Platform fee note */}
             <View style={[styles.feeNote, { backgroundColor: '#6366F115', borderColor: '#6366F140' }]}>
               <Text style={[styles.feeNoteText, { color: '#818CF8' }]}>
-                ⬡ NFT transfer secured on TON blockchain · 5% platform fee applies · Proceeds appear in your Vault balance
+                {preview ? `Platform fee $${preview.platformFeeAmount.toFixed(2)} · Estimated proceeds if sold at this price $${preview.recipientAmount.toFixed(2)}` : 'Review the platform fee and estimated proceeds before listing.'}
               </Text>
             </View>
 
@@ -95,8 +106,8 @@ export default function ListForResaleModal({ visible, ticket, onClose, onConfirm
               <Pressable style={[styles.cancelBtn, { borderColor: C.border }]} onPress={handleClose}>
                 <Text style={[styles.cancelText, { color: C.textSecondary }]}>Cancel</Text>
               </Pressable>
-              <Pressable style={[styles.confirmBtn, { backgroundColor: Colors.dark.primary }]} onPress={handleConfirm}>
-                <Text style={styles.confirmText}>List {itemLabel} →</Text>
+              <Pressable style={[styles.confirmBtn, { backgroundColor: Colors.dark.primary }]} disabled={busy} onPress={handleConfirm}>
+                <Text style={styles.confirmText}>{busy ? 'Please wait…' : preview ? 'List ' + itemLabel : 'Review fees'}</Text>
               </Pressable>
             </View>
           </Pressable>

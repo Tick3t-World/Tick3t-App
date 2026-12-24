@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
+import { TICK3T_API_URL } from '@/constants/api';
+import { Linking } from 'react-native';
+import { categoryTiles } from '@/context/eventCategories';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, Pressable, TextInput,
@@ -18,46 +22,46 @@ import { EventCategory } from '@/types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_W = (SCREEN_WIDTH - 36 - 10) / 2;
 
-const HERO_SLIDES = [
-  {
-    id: '1',
-    title: 'Bass Drop Festival 2026',
-    description: 'The hottest DJs and producers for a night of non-stop dancing under the Miami stars.',
-    date: 'AUG 15, 2026', time: '9:00 PM', venue: 'Miami Beach Arena',
-    category: 'Music Festival',
-    image: 'https://images.unsplash.com/photo-1470813740244-df37b8c1edcb?w=900&h=700&fit=crop',
-  },
-  {
-    id: '3',
-    title: 'Tech Innovation Summit',
-    description: 'The premier tech conference — founders, investors, and engineers shaping the future.',
-    date: 'AUG 29, 2026', time: '9:00 AM', venue: 'Silicon Valley Convention Center',
-    category: 'Tech & Networking',
-    image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=900&h=700&fit=crop',
-  },
-  {
-    id: '6',
-    title: 'Fashion Week Gala',
-    description: 'Runway shows, designer meet-and-greets, and exclusive after-parties in Manhattan.',
-    date: 'OCT 18, 2026', time: '8:00 PM', venue: 'Manhattan Design Center',
-    category: 'Fashion',
-    image: 'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=900&h=700&fit=crop',
-  },
-];
-
-const CATEGORIES = [
-  { label: 'Music', tagline: 'Concerts & festivals', image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=400&h=300&fit=crop', cat: 'Music Festival' as EventCategory },
-  { label: 'Art', tagline: 'Galleries & showcases', image: 'https://images.unsplash.com/photo-1500673922987-e212871fec22?w=400&h=300&fit=crop', cat: 'Art & Culture' as EventCategory },
-  { label: 'Tech', tagline: 'Conferences & summits', image: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400&h=300&fit=crop', cat: 'Tech & Networking' as EventCategory },
-  { label: 'Gaming', tagline: 'Esports & championships', image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400&h=300&fit=crop', cat: 'Gaming' as EventCategory },
-];
-
 const DEFAULT_FILTERS: FilterState = { location: '', categories: [], dateFilter: 'Any time', minPrice: '', maxPrice: '' };
+
+type Place = { id: string; city: string; country: string };
+type ExternalEvent = { id: string; title: string; url: string; when: string; venue: string; image: string | null; startsAt: string };
+async function discoveryRequest<T>(path: string): Promise<T> {
+  const response = await fetch(TICK3T_API_URL + path);
+  if (!response.ok) throw new Error('Discovery unavailable');
+  return response.json();
+}
+function ExternalDiscovery() {
+  const { colors: C } = useTheme();
+  const [selected, setSelected] = useState('');
+  const places = useQuery({ queryKey: ['external-discovery-places'], queryFn: () => discoveryRequest<{ places: Place[] }>('/discovery/places'), staleTime: 600000, retry: false });
+  const rows = places.data?.places ?? [];
+  const place = rows.find(p => p.id === selected) ?? rows[0];
+  const feed = useQuery({ queryKey: ['external-discovery-events', place?.id], enabled: !!place, retry: false, staleTime: 600000, queryFn: () => discoveryRequest<{ status: 'ready' | 'unavailable'; events: ExternalEvent[] }>('/discovery/external-events?place=' + encodeURIComponent(place!.id)) });
+  if (!place) return null;
+  const events = (feed.data?.events ?? []).filter(e => Date.parse(e.startsAt) > Date.now());
+  return <View style={styles.section}>
+    <Text style={[styles.sectionTitle, { color: C.text }]}>What's happening nearby</Text>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 12 }}>
+      {rows.map(p => <Pressable accessibilityRole="button" accessibilityState={{ selected: p.id === place.id }} key={p.id} onPress={() => setSelected(p.id)} style={{ borderWidth: 1, borderColor: p.id === place.id ? C.primary : C.border, borderRadius: 18, padding: 10 }}>
+        <Text style={{ color: C.text }}>{p.city}, {p.country}</Text>
+      </Pressable>)}
+    </ScrollView>
+    {feed.isLoading ? <Text style={{ color: C.textMuted }}>Loading local events…</Text> : feed.isError || feed.data?.status === 'unavailable' ? <Pressable accessibilityRole="button" onPress={() => feed.refetch()}><Text style={{ color: C.textMuted }}>Local discovery unavailable. Tap to retry.</Text></Pressable> : !events.length ? <Text style={{ color: C.textMuted }}>No upcoming external events found for this location.</Text> : <View style={styles.twoCol}>
+      {events.map(e => <Pressable key={e.id} accessibilityRole="link" onPress={() => { Linking.openURL(e.url).catch(() => {}); }} style={{ width: CARD_W, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, overflow: 'hidden' }}>
+        {!!e.image && <Image source={{ uri: e.image }} style={{ width: '100%', aspectRatio: 2 }} resizeMode="cover" />}
+        <View style={{ padding: 10, gap: 5 }}><Text style={{ color: C.textMuted, fontSize: 11 }}>External listing</Text><Text numberOfLines={2} style={{ color: C.text, fontWeight: '700' }}>{e.title}</Text><Text style={{ color: C.textMuted, fontSize: 12 }}>{e.when} · {e.venue}</Text><Text style={{ color: C.primary, fontSize: 12 }}>View on AllEvents ↗</Text></View>
+      </Pressable>)}
+    </View>}
+    <Text style={{ color: C.textMuted, fontSize: 11, marginTop: 10 }}>Data from <Text accessibilityRole="link" onPress={() => { Linking.openURL('https://allevents.in').catch(() => {}); }} style={{ color: C.primary }}>AllEvents</Text>. Tickets are not sold by Tick3t for these listings.</Text>
+  </View>;
+}
 
 export default function DiscoverScreen() {
   const { colors: C, isDark } = useTheme();
   const router = useRouter();
-  const { events, watchlist, toggleWatchlist, unreadCount } = useApp();
+  const { events, discoveryStatus, retryDiscovery, watchlist, savedState, unreadCount } = useApp();
+  const tiles = useMemo(() => categoryTiles(events), [events]);
   const savedCount = watchlist.size;
   const [showingSaved, setShowingSaved] = useState(false);
   const [notifVisible, setNotifVisible] = useState(false);
@@ -69,22 +73,19 @@ export default function DiscoverScreen() {
   const [activeFilters, setActiveFilters] = useState<FilterState>(DEFAULT_FILTERS);
 
   // Hero slider
+  const featured = useMemo(() => events.filter(event => event.featured).slice(0, 5), [events]);
+  const slideCount = featured.length + 2;
   const [slide, setSlide] = useState(0);
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
-  const goTo = (next: number) => {
-    Animated.sequence([
-      Animated.timing(fadeAnim, { toValue: 0, duration: 280, useNativeDriver: true }),
-      Animated.timing(fadeAnim, { toValue: 1, duration: 280, useNativeDriver: true }),
-    ]).start();
-    setTimeout(() => setSlide(next), 280);
-  };
+  const goTo = (next: number) => setSlide(next);
+  useEffect(() => { setSlide(0); }, [slideCount]);
   useEffect(() => {
-    const id = setInterval(() => goTo((slide + 1) % HERO_SLIDES.length), 6000);
+    const id = setInterval(() => setSlide(value => (value + 1) % slideCount), 6000);
     return () => clearInterval(id);
-  }, [slide]);
+  }, [slideCount]);
 
-  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available < 100), [events]);
+  const almostSoldOut = useMemo(() => events.filter(e => e.available > 0 && e.available * 10 <= (e.activeCapacity ?? e.total) * 3), [events]);
   const trending = useMemo(() => events.filter(e => e.available > 0 && e.attendees >= 800), [events]);
 
   // Apply all filters
@@ -96,9 +97,12 @@ export default function DiscoverScreen() {
       e.location.toLowerCase().includes(q) ||
       e.organizer.toLowerCase().includes(q)
     );
-    if (activeCategory) pool = pool.filter(e => e.category === activeCategory);
+    if (activeCategory && activeCategory !== 'All') pool = pool.filter(e => e.category === activeCategory);
     if (activeFilters.location) pool = pool.filter(e => e.location.toLowerCase().includes(activeFilters.location.toLowerCase()));
     if (activeFilters.categories.length) pool = pool.filter(e => activeFilters.categories.includes(e.category));
+    if (activeFilters.minPrice || activeFilters.maxPrice) {
+      pool = pool.filter(e => e.saleStatus !== 'scheduled' && e.saleStatus !== 'closed');
+    }
     if (activeFilters.minPrice) pool = pool.filter(e => e.price >= Number(activeFilters.minPrice));
     if (activeFilters.maxPrice) pool = pool.filter(e => e.price <= Number(activeFilters.maxPrice));
     // Date filter
@@ -165,9 +169,17 @@ export default function DiscoverScreen() {
     (activeFilters.minPrice || activeFilters.maxPrice ? 1 : 0);
 
   const showingResults = (searchQuery.length > 0 || activeCategory !== null || hasActiveFilters) && !showingSaved;
-  const current = HERO_SLIDES[slide];
+  const current = featured[slide];
+  const giftSlide = slide === featured.length + 1;
 
   // Saved events list
+  function browseAll() {
+    setShowingSaved(false);
+    setSearchQuery('');
+    setActiveFilters(DEFAULT_FILTERS);
+    setActiveCategory('All');
+    scrollRef.current?.scrollTo({ y: 360, animated: true });
+  }
   const savedEvents = useMemo(() => events.filter(e => watchlist.has(e.id)), [events, watchlist]);
 
   return (
@@ -179,13 +191,17 @@ export default function DiscoverScreen() {
         {/* ── Hero slideshow (full-bleed, search bar is sticky outside) ──── */}
         <View style={styles.heroWrap}>
           {/* Background images */}
-          {HERO_SLIDES.map((s, i) => (
+          {featured.map((s, i) => !!s.image && (
             <Image key={s.id} source={{ uri: s.image }}
               style={[StyleSheet.absoluteFillObject, { opacity: i === slide ? 1 : 0 }]}
               resizeMode="cover"
             />
           ))}
 
+          {giftSlide && <View accessible={false} pointerEvents="none" style={{ position: 'absolute', top: 152, right: 24, width: 172, height: 104, borderRadius: 12, borderWidth: 1, borderColor: '#60a5fa', backgroundColor: '#102d4a', padding: 14, justifyContent: 'space-between', transform: [{ rotate: '-6deg' }] }}>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 20 }}>Tick3t</Text>
+            <Text style={{ color: '#c4e3ff', fontSize: 11, letterSpacing: 2 }}>GIFT CARD</Text>
+          </View>}
           {/* Gradient scrims */}
           <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
             <LinearGradient
@@ -200,7 +216,7 @@ export default function DiscoverScreen() {
           </View>
 
           {/* ── Slide event info ─────────────────────────────────────────── */}
-          <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
+          {current ? <Animated.View style={[styles.slideInfo, { opacity: fadeAnim }]}>
             <View style={styles.heroCategoryBadge}>
               <Text style={styles.heroCategoryText}>{current.category}</Text>
             </View>
@@ -213,7 +229,7 @@ export default function DiscoverScreen() {
               </View>
               <View style={styles.heroMetaItem}>
                 <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.6)" />
-                <Text style={styles.heroMetaText}>{current.venue}</Text>
+                <Text style={styles.heroMetaText}>{current.location}</Text>
               </View>
             </View>
             <View style={styles.heroCTAs}>
@@ -222,34 +238,64 @@ export default function DiscoverScreen() {
               </Pressable>
               <Pressable
                 style={styles.ctaOutline}
-                onPress={() => scrollRef.current?.scrollTo({ y: 580, animated: true })}
+                onPress={browseAll}
               >
                 <Text style={styles.ctaOutlineText}>Browse Events</Text>
               </Pressable>
             </View>
-          </Animated.View>
+          </Animated.View> : <View style={styles.slideInfo}>
+            <Text style={styles.heroTitle}>{giftSlide ? "Give an experience." : "Life happens live."}</Text>
+            <Text style={styles.heroDesc}>{giftSlide ? "Explore gift cards and vouchers." : "Find your next experience."}</Text>
+            <Pressable style={[styles.ctaWhite, { alignSelf: "flex-start" }]} onPress={giftSlide ? () => router.push({ pathname: "/gift-cards", params: { section: "gift" } }) : browseAll}>
+              <Text style={styles.ctaWhiteText}>{giftSlide ? "Explore gift cards" : "Browse Events"}</Text>
+            </Pressable>
+          </View>}
 
           {/* Controls */}
-          <View style={styles.slideControls}>
+          {slideCount > 1 && <View style={styles.slideControls}>
             <View style={styles.slideArrows}>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide - 1 + slideCount) % slideCount)}>
                 <Ionicons name="chevron-back" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
-              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % HERO_SLIDES.length)}>
+              <Pressable style={styles.arrowBtn} onPress={() => goTo((slide + 1) % slideCount)}>
                 <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.8)" />
               </Pressable>
             </View>
             <View style={styles.dotsRow}>
-              {HERO_SLIDES.map((_, i) => (
+              {Array.from({ length: slideCount }, (_, i) => (
                 <Pressable key={i} onPress={() => goTo(i)}>
                   <View style={[styles.dot, i === slide && styles.dotActive]} />
                 </Pressable>
               ))}
-              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(HERO_SLIDES.length).padStart(2, '0')}</Text>
+              <Text style={styles.slideCounter}>{String(slide + 1).padStart(2, '0')} / {String(slideCount).padStart(2, '0')}</Text>
             </View>
-          </View>
+          </View>}
         </View>
 
+        {!showingSaved && !showingResults && <>
+          <View style={[styles.section, { gap: 8 }]}>
+            {[
+              { title: 'Make plans', label: 'Discover events', onPress: browseAll },
+              { title: 'Give an experience', label: 'Gift cards & vouchers', onPress: () => router.push({ pathname: '/gift-cards', params: { section: 'gift' } }) },
+              { title: 'Find a ticket', label: 'Ticket resale marketplace', onPress: () => router.push('/(tabs)/marketplace') },
+            ].map(item => <Pressable key={item.title} accessibilityRole="button" onPress={item.onPress} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: C.border, borderRadius: 12, backgroundColor: C.card, padding: 14 }}>
+              <View><Text style={{ color: C.text, fontSize: 17, fontWeight: '700' }}>{item.title}</Text><Text style={{ color: C.textMuted, fontSize: 12 }}>{item.label}</Text></View><Text style={{ color: C.primary, fontSize: 20 }}>↗</Text>
+            </Pressable>)}
+          </View>
+          <ExternalDiscovery />
+        </>}
+        {discoveryStatus !== 'ready' && !showingSaved ? (
+          <View style={styles.section}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text }}>
+              {discoveryStatus === 'error' ? 'Could not load events.' : discoveryStatus === 'loading' ? 'Loading events…' : 'No upcoming events yet.'}
+            </Text>
+            {discoveryStatus !== 'loading' && (
+              <Pressable accessibilityRole="button" onPress={retryDiscovery}>
+                <Text style={{ color: C.primary, paddingVertical: 14 }}>{discoveryStatus === 'error' ? 'Retry' : 'Refresh'}</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : <>
         {/* ── Saved events ──────────────────────────────────────────────────── */}
         {showingSaved && (
           <View style={styles.section}>
@@ -269,7 +315,11 @@ export default function DiscoverScreen() {
                 </Pressable>
               )}
             </View>
-            {savedEvents.length === 0 ? (
+            {savedState.status !== 'ready' ? (
+              <Pressable style={styles.savedEmptyBox} disabled={savedState.status === 'loading'} onPress={savedState.retry}>
+                <Text style={{ color: C.text }}>{savedState.status === 'error' ? 'Saved events unavailable. Tap to retry.' : 'Checking saved events…'}</Text>
+              </Pressable>
+            ) : savedEvents.length === 0 ? (
               <View style={styles.savedEmptyBox}>
                 <Ionicons name="heart-outline" size={52} color={C.textMuted} />
                 <Text style={[styles.savedEmptyTitle, { color: C.text }]}>No saved events yet</Text>
@@ -334,22 +384,23 @@ export default function DiscoverScreen() {
         ) : !showingSaved && (
           <>
             {/* ── Browse by Category ── */}
-            <View style={styles.section}>
+            {tiles.length > 0 && <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: C.text }]}>Browse by Category</Text>
               <View style={[styles.catGrid, { marginTop: 14 }]}>
-                {CATEGORIES.map(cat => (
-                  <Pressable key={cat.label} style={styles.catTile} onPress={() => setActiveCategory(cat.cat)}>
-                    <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                {tiles.map(cat => (
+                  <Pressable key={cat.label} style={[styles.catTile, { backgroundColor: C.primary }]} onPress={() => setActiveCategory(cat.label)}>
+                    {!!cat.image && <Image source={{ uri: cat.image }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />}
                     <View style={styles.catBottomScrim} />
                     <View style={styles.catContent}>
                       <Text style={styles.catLabel}>{cat.label}</Text>
-                      <Text style={styles.catTagline}>{cat.tagline}</Text>
+                      <Text style={styles.catTagline}>{cat.count} {cat.count === 1 ? 'event' : 'events'}</Text>
                     </View>
                   </Pressable>
                 ))}
               </View>
-            </View>
+            </View>}
 
+            {events.length === 0 && <View style={styles.section}><Text style={{ color: C.textMuted }}>No upcoming Tick3t events yet.</Text><Pressable onPress={retryDiscovery}><Text style={{ color: C.primary, paddingVertical: 12 }}>Refresh</Text></Pressable></View>}
             {/* ── Almost Sold Out ── */}
             {almostSoldOut.length > 0 && (
               <View style={styles.section}>
@@ -376,12 +427,12 @@ export default function DiscoverScreen() {
             )}
 
             {/* ── Trending Events ── */}
-            <View style={styles.section}>
+            {trending.length > 0 && <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: C.text }]}>Trending Events</Text>
               <Pressable
                   style={[styles.viewAllPill, { borderColor: C.border }]}
-                  onPress={() => { setSearchQuery(''); setActiveCategory(null); setActiveFilters(DEFAULT_FILTERS); scrollRef.current?.scrollTo({ y: 580, animated: true }); }}
+                  onPress={browseAll}
                 >
                   <Text style={[styles.viewAllText, { color: C.textSecondary }]}>View all</Text>
                 </Pressable>
@@ -389,13 +440,13 @@ export default function DiscoverScreen() {
               <View style={styles.twoCol}>
                 {trending.map(e => <EventCard key={e.id} event={e} variant="grid" />)}
               </View>
-            </View>
+            </View>}
 
             {/* ── See All CTA ── */}
             <View style={styles.ctaRow}>
               <Pressable
                 style={[styles.seeAllBtn, { backgroundColor: C.primary }]}
-                onPress={() => router.push('/(tabs)/marketplace')}
+                onPress={browseAll}
               >
                 <Ionicons name="calendar-outline" size={16} color="#fff" />
                 <Text style={styles.seeAllText}>See All Events</Text>
@@ -411,22 +462,22 @@ export default function DiscoverScreen() {
                 {[
                   {
                     icon: 'cube-outline' as const,
-                    title: 'NFT Tickets',
-                    desc: 'Every ticket lives on the TON blockchain — unforgeable, yours forever.',
+                    title: 'Ticket Vault',
+                    desc: 'Open your tickets and retrieve admission codes in your Vault.',
                     gradColors: ['#1a2a4a', '#0f1e35'] as [string, string],
                     accent: '#60A5FA',
                   },
                   {
                     icon: 'shield-checkmark-outline' as const,
-                    title: 'Secure Payments',
-                    desc: 'Encrypted checkout powered by Paynow for instant, safe transactions.',
+                    title: 'Saved Events',
+                    desc: 'Save events to find them again when you sign in.',
                     gradColors: ['#1a3a2a', '#0f2820'] as [string, string],
                     accent: '#34d399',
                   },
                   {
                     icon: 'storefront-outline' as const,
-                    title: 'Verified Resale',
-                    desc: 'Buy and sell tickets with confidence — every listing is identity-verified.',
+                    title: 'Ticket Resale',
+                    desc: 'Browse resale listings and make offers on available tickets.',
                     gradColors: ['#2a1a3a', '#1f1030'] as [string, string],
                     accent: '#a78bfa',
                   },
@@ -453,9 +504,10 @@ export default function DiscoverScreen() {
               </View>
             </View>
 
-            <View style={{ height: 32 }} />
+            <View style={{ height: 110 }} />
           </>
         )}
+        </>}
       </ScrollView>
 
       {/* ── Sticky search header (floats above ScrollView) ──────────────── */}
@@ -624,7 +676,7 @@ const styles = StyleSheet.create({
   stickyChipText: { fontSize: 11, fontWeight: '600', color: '#fff' },
 
   // ── Hero ─────────────────────────────────────────────────────────────────
-  heroWrap: { width: '100%', height: 560, position: 'relative' },
+  heroWrap: { width: '100%', height: 480, position: 'relative', backgroundColor: '#050c18' },
 
   slideInfo: { position: 'absolute', bottom: 52, left: 0, right: 0, paddingHorizontal: 20 },
   heroCategoryBadge: { alignSelf: 'flex-start', backgroundColor: 'rgba(22,163,74,0.9)', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 50, marginBottom: 10 },
